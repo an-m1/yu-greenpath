@@ -1,6 +1,6 @@
 import Link from "next/link"
 import Image from "next/image"
-import { Car, MapPin, Users, Shield, Clock, CheckCircle } from "lucide-react"
+import { Car, MapPin, Shield, Clock, CheckCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 
