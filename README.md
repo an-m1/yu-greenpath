@@ -31,8 +31,13 @@ Open your browser at:
 
 ---
 
-# 🧩 How We Integrated the v0 UI into a Real Next.js App
 
+
+<details>
+  <summary>Technical Mumbo Jumbo</summary>
+
+
+# How We Integrated the v0 UI into a Real Next.js App  
 This section documents the initial frontend integration process so future contributors understand how the project was set up.
 
 ## 🎯 Goal
@@ -178,6 +183,15 @@ npm run dev
 ✔ The UI rendered successfully inside the real Next.js environment.
 
 ---
+
+  ### Some Javascript
+  ```js
+  function logSomething(something) {
+    console.log('Something', something);
+  }
+  ```
+</details>
+
 
 # ✅ Current Project Status
 
