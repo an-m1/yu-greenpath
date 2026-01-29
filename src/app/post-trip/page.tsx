@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   MapPin,
   Navigation,
@@ -11,9 +12,11 @@ import {
   FileText,
   AlertCircle,
   CheckCircle,
+  Route as RouteIcon,
 } from "lucide-react";
 
 import { authedFetch } from "@/lib/authedFetch";
+import type { LineString } from "geojson";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,7 +38,21 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+type LatLng = { lat: number; lng: number };
+type NominatimResult = { display_name: string; lat: string; lon: string };
+
+const OSMMap = dynamic(
+  () => import("@/components/osm-map").then((mod) => mod.OSMMap),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-[420px] w-full rounded-2xl bg-muted animate-pulse" />
+    ),
+  }
+);
+
 export default function PostTripPage() {
+  // ---------- Form fields (UI 1) ----------
   const [startArea, setStartArea] = useState("");
   const [destination, setDestination] = useState("");
   const [date, setDate] = useState("");
@@ -45,12 +62,31 @@ export default function PostTripPage() {
   const [costPerRider, setCostPerRider] = useState("");
   const [notes, setNotes] = useState("");
 
+  // ---------- Route + map (UI 2) ----------
+  const [start, setStart] = useState<LatLng | null>(null);
+  const [end, setEnd] = useState<LatLng | null>(null);
+  const [startLabel, setStartLabel] = useState("");
+  const [endLabel, setEndLabel] = useState("");
+
+  const [route, setRoute] = useState<LineString | undefined>();
+  const [distanceM, setDistanceM] = useState<number | null>(null);
+  const [durationS, setDurationS] = useState<number | null>(null);
+
+  // ---------- UX state ----------
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  const [isPreviewing, setIsPreviewing] = useState(false);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
 
+  // YorkU default center
+  const center = useMemo(
+    () => start ?? { lat: 43.7735, lng: -79.5019 },
+    [start]
+  );
+
+  // ---------- Validation ----------
   const validate = () => {
     const newErrors: Record<string, string> = {};
 
@@ -61,12 +97,10 @@ export default function PostTripPage() {
     if (!timeTo) newErrors.timeTo = "End time is required";
     if (!seats) newErrors.seats = "Number of seats is required";
 
-    // Optional: basic time window check (only if both provided)
     if (timeFrom && timeTo && timeFrom > timeTo) {
       newErrors.timeTo = "End time must be after start time";
     }
 
-    // Optional: cost validation if present
     if (costPerRider && Number(costPerRider) < 0) {
       newErrors.costPerRider = "Cost can’t be negative";
     }
@@ -84,34 +118,127 @@ export default function PostTripPage() {
     setSeats("");
     setCostPerRider("");
     setNotes("");
+
+    setStart(null);
+    setEnd(null);
+    setStartLabel("");
+    setEndLabel("");
+    setRoute(undefined);
+    setDistanceM(null);
+    setDurationS(null);
+
     setErrors({});
     setMsg(null);
     setIsSuccess(false);
   };
 
+  // ---------- Geocode + route preview ----------
+  async function geocode(q: string) {
+    const endpoint = process.env.NEXT_PUBLIC_GEOCODE_ENDPOINT;
+    if (!endpoint) throw new Error("Missing NEXT_PUBLIC_GEOCODE_ENDPOINT");
+
+    const r = await fetch(`${endpoint}?q=${encodeURIComponent(q)}`);
+    const data: NominatimResult[] = await r.json();
+
+    if (!Array.isArray(data) || data.length === 0) return null;
+
+    return {
+      lat: Number(data[0].lat),
+      lng: Number(data[0].lon),
+      label: data[0].display_name,
+    };
+  }
+
+  async function previewRoute() {
+    setMsg(null);
+
+    // basic guard so preview uses the same inputs as the form
+    if (!startArea.trim() || !destination.trim()) {
+      setMsg("Enter a Start Area and Destination first.");
+      return;
+    }
+
+    setIsPreviewing(true);
+    try {
+      const a = await geocode(startArea);
+      const b = await geocode(destination);
+
+      if (!a || !b) {
+        setMsg("Couldn’t find one of the addresses. Try being more specific.");
+        return;
+      }
+
+      setStart({ lat: a.lat, lng: a.lng });
+      setEnd({ lat: b.lat, lng: b.lng });
+      setStartLabel(a.label);
+      setEndLabel(b.label);
+
+      const routeEndpoint = process.env.NEXT_PUBLIC_ROUTE_ENDPOINT;
+      if (!routeEndpoint) throw new Error("Missing NEXT_PUBLIC_ROUTE_ENDPOINT");
+
+      const r = await fetch(
+        `${routeEndpoint}?start=${a.lat},${a.lng}&end=${b.lat},${b.lng}`
+      );
+      const data = await r.json();
+
+      const line: LineString | undefined = data?.routes?.[0]?.geometry;
+      setRoute(line);
+
+      const dist = data?.routes?.[0]?.distance;
+      const dur = data?.routes?.[0]?.duration;
+
+      setDistanceM(typeof dist === "number" ? dist : null);
+      setDurationS(typeof dur === "number" ? dur : null);
+
+      if (!line) setMsg("Route service didn’t return a route.");
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : "Route preview failed");
+    } finally {
+      setIsPreviewing(false);
+    }
+  }
+
+  // ---------- Submit ----------
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
 
     if (!validate()) return;
 
+    // Require a preview so we have coordinates + distance/ETA
+    if (!start || !end || !startLabel || !endLabel) {
+      setMsg("Please preview the route first so we can save coordinates.");
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      // 🔥 Combined: submit to backend using authedFetch
       const res = await authedFetch("/api/trips", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          // original API shape (keep if your backend expects these)
           from: startArea,
           to: destination,
-
-          // include extra fields (your API can ignore what it doesn't use)
           date,
           timeFrom,
           timeTo,
           seats: Number(seats),
           costPerRider: costPerRider === "" ? null : Number(costPerRider),
           notes,
+
+          // route/map fields (backend can ignore if not used)
+          start_label: startLabel,
+          end_label: endLabel,
+          start_lat: start.lat,
+          start_lng: start.lng,
+          end_lat: end.lat,
+          end_lng: end.lng,
+          distance_m: distanceM,
+          duration_s: durationS,
+
+          // optional: store geometry if you want (comment out if not needed)
+          route_geojson: route ?? null,
         }),
       });
 
@@ -129,6 +256,7 @@ export default function PostTripPage() {
     }
   };
 
+  // ---------- Success screen ----------
   if (isSuccess) {
     return (
       <div className="container mx-auto px-4 py-8">
@@ -160,12 +288,15 @@ export default function PostTripPage() {
     );
   }
 
+  // ---------- Main UI ----------
   return (
     <div className="container mx-auto px-4 py-8">
       <div className="max-w-xl mx-auto">
         {/* Header */}
         <div className="mb-8">
-          <h1 className="text-3xl font-bold text-foreground mb-2">Post a Trip</h1>
+          <h1 className="text-3xl font-bold text-foreground mb-2">
+            Post a Trip
+          </h1>
           <p className="text-muted-foreground">
             Share your upcoming trip and offer seats to fellow York members
           </p>
@@ -175,8 +306,7 @@ export default function PostTripPage() {
           <CardHeader>
             <CardTitle>Trip Details</CardTitle>
             <CardDescription>
-              Fill in the details of your trip. Riders will see this information when
-              searching.
+              Fill in the details of your trip, preview the route, then post it.
             </CardDescription>
           </CardHeader>
 
@@ -192,7 +322,9 @@ export default function PostTripPage() {
                     placeholder="e.g., Vaughan Metropolitan Centre"
                     value={startArea}
                     onChange={(e) => setStartArea(e.target.value)}
-                    className={`pl-10 ${errors.startArea ? "border-destructive" : ""}`}
+                    className={`pl-10 ${
+                      errors.startArea ? "border-destructive" : ""
+                    }`}
                   />
                 </div>
                 {errors.startArea && (
@@ -216,7 +348,9 @@ export default function PostTripPage() {
                   />
                 </div>
                 {errors.destination && (
-                  <p className="text-sm text-destructive">{errors.destination}</p>
+                  <p className="text-sm text-destructive">
+                    {errors.destination}
+                  </p>
                 )}
               </div>
 
@@ -230,7 +364,9 @@ export default function PostTripPage() {
                     type="date"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
-                    className={`pl-10 ${errors.date ? "border-destructive" : ""}`}
+                    className={`pl-10 ${
+                      errors.date ? "border-destructive" : ""
+                    }`}
                   />
                 </div>
                 {errors.date && (
@@ -268,7 +404,9 @@ export default function PostTripPage() {
                       type="time"
                       value={timeTo}
                       onChange={(e) => setTimeTo(e.target.value)}
-                      className={`pl-10 ${errors.timeTo ? "border-destructive" : ""}`}
+                      className={`pl-10 ${
+                        errors.timeTo ? "border-destructive" : ""
+                      }`}
                     />
                   </div>
                   {errors.timeTo && (
@@ -281,7 +419,9 @@ export default function PostTripPage() {
               <div className="space-y-2">
                 <Label htmlFor="seats">Available Seats *</Label>
                 <Select value={seats} onValueChange={setSeats}>
-                  <SelectTrigger className={errors.seats ? "border-destructive" : ""}>
+                  <SelectTrigger
+                    className={errors.seats ? "border-destructive" : ""}
+                  >
                     <Users className="h-4 w-4 text-muted-foreground mr-2" />
                     <SelectValue placeholder="Select number of seats" />
                   </SelectTrigger>
@@ -292,12 +432,16 @@ export default function PostTripPage() {
                     <SelectItem value="4">4 seats</SelectItem>
                   </SelectContent>
                 </Select>
-                {errors.seats && <p className="text-sm text-destructive">{errors.seats}</p>}
+                {errors.seats && (
+                  <p className="text-sm text-destructive">{errors.seats}</p>
+                )}
               </div>
 
               {/* Cost Per Rider */}
               <div className="space-y-2">
-                <Label htmlFor="cost">Cost Contribution per Rider (optional)</Label>
+                <Label htmlFor="cost">
+                  Cost Contribution per Rider (optional)
+                </Label>
                 <div className="relative">
                   <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
@@ -308,14 +452,19 @@ export default function PostTripPage() {
                     placeholder="0.00"
                     value={costPerRider}
                     onChange={(e) => setCostPerRider(e.target.value)}
-                    className={`pl-10 ${errors.costPerRider ? "border-destructive" : ""}`}
+                    className={`pl-10 ${
+                      errors.costPerRider ? "border-destructive" : ""
+                    }`}
                   />
                 </div>
                 {errors.costPerRider && (
-                  <p className="text-sm text-destructive">{errors.costPerRider}</p>
+                  <p className="text-sm text-destructive">
+                    {errors.costPerRider}
+                  </p>
                 )}
                 <p className="text-xs text-muted-foreground">
-                  Leave blank for free rides. Suggested: $3-10 depending on distance.
+                  Leave blank for free rides. Suggested: $3-10 depending on
+                  distance.
                 </p>
               </div>
 
@@ -334,6 +483,54 @@ export default function PostTripPage() {
                 </div>
               </div>
 
+              {/* Preview Route */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <RouteIcon className="h-4 w-4" />
+                    <span>Preview route (recommended before posting)</span>
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={previewRoute}
+                    disabled={isPreviewing || isSubmitting}
+                  >
+                    {isPreviewing ? "Previewing..." : "Preview Route"}
+                  </Button>
+                </div>
+
+                {/* Map */}
+                <div className="rounded-lg overflow-hidden border">
+                  <OSMMap
+                    center={center}
+                    start={start ?? undefined}
+                    end={end ?? undefined}
+                    routeGeoJson={route}
+                  />
+                </div>
+
+                {(distanceM || durationS) && (
+                  <div className="text-sm text-muted-foreground">
+                    {distanceM && (
+                      <div>Distance: {(distanceM / 1000).toFixed(1)} km</div>
+                    )}
+                    {durationS && (
+                      <div>ETA: {(durationS / 60).toFixed(0)} min</div>
+                    )}
+                  </div>
+                )}
+
+                {/* Helpful labels after preview */}
+                {(startLabel || endLabel) && (
+                  <div className="text-xs text-muted-foreground space-y-1">
+                    {startLabel && <div>Start: {startLabel}</div>}
+                    {endLabel && <div>Destination: {endLabel}</div>}
+                  </div>
+                )}
+              </div>
+
               {/* API message */}
               {msg && (
                 <p className="text-sm text-destructive" role="alert">
@@ -341,7 +538,13 @@ export default function PostTripPage() {
                 </p>
               )}
 
-              <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
+              {/* Submit */}
+              <Button
+                type="submit"
+                className="w-full"
+                size="lg"
+                disabled={isSubmitting || isPreviewing}
+              >
                 {isSubmitting ? (
                   <span className="flex items-center gap-2">
                     <span className="h-4 w-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
@@ -351,6 +554,11 @@ export default function PostTripPage() {
                   "Post Trip"
                 )}
               </Button>
+
+              <p className="text-xs text-muted-foreground">
+                Tip: If you changed Start/Destination, preview again so the saved
+                coordinates match your latest inputs.
+              </p>
             </form>
           </CardContent>
 
@@ -358,9 +566,9 @@ export default function PostTripPage() {
             <div className="flex items-start gap-3 p-3 rounded-lg bg-muted w-full">
               <AlertCircle className="h-5 w-5 text-muted-foreground mt-0.5 shrink-0" />
               <p className="text-sm text-muted-foreground">
-                This platform facilitates matching only. Drivers and riders arrange
-                details directly. URideYork is not responsible for payments or ride
-                arrangements.
+                This platform facilitates matching only. Drivers and riders
+                arrange details directly. URideYork is not responsible for
+                payments or ride arrangements.
               </p>
             </div>
           </CardFooter>

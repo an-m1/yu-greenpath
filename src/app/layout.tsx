@@ -4,6 +4,8 @@ import { Inter } from "next/font/google"
 import { Analytics } from "@vercel/analytics/next"
 import { Navigation } from "@/components/navigation"
 import "./globals.css"
+import "leaflet/dist/leaflet.css"
+
 
 const inter = Inter({ subsets: ["latin"] })
 

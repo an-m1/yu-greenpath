@@ -1,33 +1,34 @@
 "use client"
 
 import { useState } from "react"
-import { MapPin, Navigation, Clock, DollarSign, User } from "lucide-react"
+import { MapPin, Navigation, Clock, Users, User } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
 
-interface Ride {
+interface MatchTrip {
   id: string
-  driverName: string
-  pickupArea: string
-  destination: string
-  departureTime: string
-  date: string
-  seatsAvailable: number
-  detourDistance: string
-  matchScore: string
-  costPerRider: number
-  notes: string
+  from_text: string
+  to_text: string
+  departure_time: string | null
+  seats: number
+  notes: string | null
+}
+
+interface MatchResult {
+  score: number
+  reasons: string[]
+  trip: MatchTrip
 }
 
 interface RideRequestModalProps {
-  ride: Ride | null
+  match: MatchResult | null
   isOpen: boolean
   onClose: () => void
 }
 
-export function RideRequestModal({ ride, isOpen, onClose }: RideRequestModalProps) {
+export function RideRequestModal({ match, isOpen, onClose }: RideRequestModalProps) {
   const [message, setMessage] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSuccess, setIsSuccess] = useState(false)
@@ -49,7 +50,11 @@ export function RideRequestModal({ ride, isOpen, onClose }: RideRequestModalProp
     }, 2000)
   }
 
-  if (!ride) return null
+  if (!match) return null
+
+  const departureTimeLabel = match.trip.departure_time
+    ? new Date(match.trip.departure_time).toLocaleString()
+    : "Time TBD"
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -63,7 +68,7 @@ export function RideRequestModal({ ride, isOpen, onClose }: RideRequestModalProp
             </div>
             <h3 className="text-lg font-semibold text-foreground mb-2">Request Sent!</h3>
             <p className="text-muted-foreground text-center text-sm">
-              {ride.driverName} will review your request and respond soon.
+              The driver will review your request and respond soon.
             </p>
           </div>
         ) : (
@@ -82,8 +87,8 @@ export function RideRequestModal({ ride, isOpen, onClose }: RideRequestModalProp
                   <User className="h-5 w-5 text-primary" />
                 </div>
                 <div>
-                  <p className="font-medium text-foreground">{ride.driverName}</p>
-                  <p className="text-sm text-muted-foreground">Driver</p>
+                  <p className="font-medium text-foreground">Driver</p>
+                  <p className="text-sm text-muted-foreground">Trip owner</p>
                 </div>
               </div>
 
@@ -92,31 +97,31 @@ export function RideRequestModal({ ride, isOpen, onClose }: RideRequestModalProp
                 <div className="flex items-start gap-3">
                   <MapPin className="h-4 w-4 text-primary mt-0.5 shrink-0" />
                   <div>
-                    <p className="text-sm font-medium text-foreground">{ride.pickupArea}</p>
+                    <p className="text-sm font-medium text-foreground">{match.trip.from_text}</p>
                     <p className="text-xs text-muted-foreground">Pickup area</p>
                   </div>
                 </div>
                 <div className="flex items-start gap-3">
                   <Navigation className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
                   <div>
-                    <p className="text-sm font-medium text-foreground">{ride.destination}</p>
+                    <p className="text-sm font-medium text-foreground">{match.trip.to_text}</p>
                     <p className="text-xs text-muted-foreground">Destination</p>
                   </div>
                 </div>
               </div>
 
               {/* Time & Cost */}
-              <div className="flex gap-4 p-3 rounded-lg bg-muted">
+              <div className="flex flex-wrap gap-4 p-3 rounded-lg bg-muted">
                 <div className="flex items-center gap-2">
                   <Clock className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm text-foreground">{ride.departureTime}</span>
+                  <span className="text-sm text-foreground">{departureTimeLabel}</span>
                 </div>
-                {ride.costPerRider > 0 && (
-                  <div className="flex items-center gap-2">
-                    <DollarSign className="h-4 w-4 text-muted-foreground" />
-                    <span className="text-sm text-foreground">${ride.costPerRider} per rider</span>
-                  </div>
-                )}
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-muted-foreground" />
+                  <span className="text-sm text-foreground">
+                    {match.trip.seats} seat{match.trip.seats !== 1 ? "s" : ""} available
+                  </span>
+                </div>
               </div>
 
               {/* Optional Message */}

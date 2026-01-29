@@ -1,12 +1,25 @@
+// app/api/trips/route.ts
 import { NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabaseServer";
+import { createSupabaseServerClientWithToken } from "@/lib/supabase/server";
 
 type CreateTripBody = {
+  // "simple" trip fields
   from?: string;
   to?: string;
   departureTime?: string | null;
   seats?: number | string | null;
   notes?: string | null;
+
+  // "route" trip fields
+  start_label?: string;
+  end_label?: string;
+  start_lat?: number;
+  start_lng?: number;
+  end_lat?: number;
+  end_lng?: number;
+  distance_m?: number | null;
+  duration_s?: number | null;
+  route_geojson?: unknown;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -26,6 +39,25 @@ function getNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+function getFiniteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function isLineString(value: unknown): value is { type: "LineString"; coordinates: [number, number][] } {
+  if (!value || typeof value !== "object") return false;
+  const v = value as { type?: unknown; coordinates?: unknown };
+  if (v.type !== "LineString" || !Array.isArray(v.coordinates)) return false;
+  return v.coordinates.every(
+    (c) =>
+      Array.isArray(c) &&
+      c.length === 2 &&
+      typeof c[0] === "number" &&
+      Number.isFinite(c[0]) &&
+      typeof c[1] === "number" &&
+      Number.isFinite(c[1])
+  );
+}
+
 function getBearerToken(req: Request) {
   const auth = req.headers.get("authorization");
   if (!auth) return null;
@@ -34,21 +66,29 @@ function getBearerToken(req: Request) {
   return token;
 }
 
-export async function GET(req: Request) {
+async function getAuthedSupabase(req: Request) {
   const token = getBearerToken(req);
-  if (!token) {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  if (!token) return { ok: false as const, res: NextResponse.json({ error: "Not authenticated" }, { status: 401 }) };
+
+  const supabase = createSupabaseServerClientWithToken(token);
+
+  // Validate user from the token
+  const { data: userData, error: userErr } = await supabase.auth.getUser();
+  if (userErr || !userData.user) {
+    return { ok: false as const, res: NextResponse.json({ error: "Invalid auth" }, { status: 401 }) };
   }
 
-  const { data: userRes, error: userErr } = await supabaseAdmin.auth.getUser(token);
-  if (userErr || !userRes?.user) {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  }
+  return { ok: true as const, supabase, user: userData.user };
+}
 
-  const { data, error } = await supabaseAdmin
+export async function GET(req: Request) {
+  const auth = await getAuthedSupabase(req);
+  if (!auth.ok) return auth.res;
+
+  const { data, error } = await auth.supabase
     .from("trips")
     .select("*")
-    .eq("user_id", userRes.user.id)
+    .eq("user_id", auth.user.id)
     .order("created_at", { ascending: false })
     .limit(50);
 
@@ -60,15 +100,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const token = getBearerToken(req);
-  if (!token) {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  }
-
-  const { data: userRes, error: userErr } = await supabaseAdmin.auth.getUser(token);
-  if (userErr || !userRes?.user) {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await getAuthedSupabase(req);
+  if (!auth.ok) return auth.res;
 
   let body: unknown;
   try {
@@ -77,31 +110,82 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const payload: CreateTripBody = isRecord(body) ? body : {};
+  const payload: CreateTripBody = (isRecord(body) ? body : {}) as CreateTripBody;
+
+  // --- Parse "simple" fields ---
   const from = getString(payload.from);
   const to = getString(payload.to);
   const departureTime = getString(payload.departureTime) ?? null;
   const seats = getNumber(payload.seats);
   const notes = getString(payload.notes) ?? null;
 
-  if (!from || !to) {
+  // --- Parse "route" fields ---
+  const start_label = getString(payload.start_label);
+  const end_label = getString(payload.end_label);
+  const start_lat = getFiniteNumber(payload.start_lat);
+  const start_lng = getFiniteNumber(payload.start_lng);
+  const end_lat = getFiniteNumber(payload.end_lat);
+  const end_lng = getFiniteNumber(payload.end_lng);
+  const distance_m = getFiniteNumber(payload.distance_m);
+  const duration_s = getFiniteNumber(payload.duration_s);
+  const route_geojson = payload.route_geojson;
+
+  const hasSimple = !!from && !!to;
+  const hasRoute =
+    !!start_label &&
+    !!end_label &&
+    [start_lat, start_lng, end_lat, end_lng].every((n) => typeof n === "number" && Number.isFinite(n));
+  const hasMetrics =
+    typeof distance_m === "number" &&
+    typeof duration_s === "number" &&
+    distance_m > 0 &&
+    duration_s > 0;
+
+  if (!hasSimple || !hasRoute || !hasMetrics) {
     return NextResponse.json(
-      { ok: false, error: "Missing required fields: from, to" },
+      {
+        ok: false,
+        error:
+          "Missing/invalid fields. Required: (from, to), (start_label, end_label, start_lat, start_lng, end_lat, end_lng), and positive distance_m/duration_s.",
+      },
       { status: 400 }
     );
   }
 
-  // Who is the user? (auth.uid used by RLS)
-  const insertPayload = {
-    user_id: userRes.user.id,
-    from_text: from,
-    to_text: to,
-    departure_time: departureTime,
-    seats: seats ?? 1,
-    notes,
+  if (route_geojson !== undefined && route_geojson !== null && !isLineString(route_geojson)) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Invalid route_geojson. Expected a GeoJSON LineString.",
+      },
+      { status: 400 }
+    );
+  }
+
+  // Build insert object (supports either shape or both)
+  const insertPayload: Record<string, unknown> = {
+    user_id: auth.user.id,
   };
 
-  const { data, error } = await supabaseAdmin
+  insertPayload.from_text = from!;
+  insertPayload.to_text = to!;
+  insertPayload.departure_time = departureTime;
+  insertPayload.seats = seats ?? 1;
+  insertPayload.notes = notes;
+
+  insertPayload.start_label = start_label!;
+  insertPayload.end_label = end_label!;
+  insertPayload.start_lat = start_lat!;
+  insertPayload.start_lng = start_lng!;
+  insertPayload.end_lat = end_lat!;
+  insertPayload.end_lng = end_lng!;
+  insertPayload.distance_m = Math.round(distance_m!);
+  insertPayload.duration_s = Math.round(duration_s!);
+  if (route_geojson !== undefined) {
+    insertPayload.route_geojson = route_geojson;
+  }
+
+  const { data, error } = await auth.supabase
     .from("trips")
     .insert(insertPayload)
     .select("*")

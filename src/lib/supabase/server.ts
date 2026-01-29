@@ -44,3 +44,15 @@ export async function createSupabaseServerClient() {
     },
   });
 }
+
+/** Token-based server client for API routes using Bearer auth. */
+export function createSupabaseServerClientWithToken(token: string) {
+  return createSupabaseClient(supabaseUrl, anonKey, {
+    auth: { persistSession: false },
+    global: {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    },
+  });
+}

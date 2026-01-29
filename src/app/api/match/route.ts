@@ -1,46 +1,391 @@
+// app/api/trips/match/route.ts
 import { NextResponse } from "next/server";
+import { createSupabaseServerClientWithToken } from "@/lib/supabase/server";
 
+/**
+ * Combined route module:
+ * - POST: text-based matching against `trips_public`
+ * - GET: coordinate-based matching against `trips` (requires Bearer token)
+ */
+
+function getBearerToken(req: Request) {
+  const auth = req.headers.get("authorization");
+  if (!auth) return null;
+  const [type, token] = auth.split(" ");
+  if (type !== "Bearer" || !token) return null;
+  return token;
+}
+
+function normalize(s: string) {
+  return s.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function tokenize(s: string) {
+  return normalize(s)
+    .split(" ")
+    .filter(Boolean)
+    .filter((w) => w.length > 1);
+}
+
+function jaccard(a: string[], b: string[]) {
+  const A = new Set(a);
+  const B = new Set(b);
+  const inter = [...A].filter((x) => B.has(x)).length;
+  const uni = new Set([...A, ...B]).size;
+  return uni === 0 ? 0 : inter / uni;
+}
+
+function minutesDiff(a?: string | null, b?: string | null) {
+  if (!a || !b) return null;
+  const da = new Date(a).getTime();
+  const db = new Date(b).getTime();
+  if (Number.isNaN(da) || Number.isNaN(db)) return null;
+  return Math.abs(da - db) / (1000 * 60);
+}
+
+function clamp01(x: number) {
+  return Math.max(0, Math.min(1, x));
+}
+
+type LineString = { type: "LineString"; coordinates: [number, number][] }; // [lng, lat]
+
+function lineStringFromGeoJson(g: unknown): LineString | null {
+  if (!g || typeof g !== "object") return null;
+  const v = g as { type?: unknown; coordinates?: unknown };
+  if (v.type !== "LineString" || !Array.isArray(v.coordinates)) return null;
+  const coords = v.coordinates as unknown[];
+  if (
+    !coords.every(
+      (c) =>
+        Array.isArray(c) &&
+        c.length === 2 &&
+        typeof c[0] === "number" &&
+        Number.isFinite(c[0]) &&
+        typeof c[1] === "number" &&
+        Number.isFinite(c[1])
+    )
+  ) {
+    return null;
+  }
+  return g as LineString;
+}
+
+// ---- Types for POST (public view scoring) ----
 type MatchRequest = {
-  tripId?: string; // optional if you're matching from raw inputs
   from: string;
   to: string;
-  departureTime?: string;
+  departureTime?: string | null;
+  limit?: number;
+  rider_route_geojson?: unknown;
 };
 
-type MatchResult = {
-  candidateTripId: string;
-  score: number; // 0..1
-  reasons: string[];
+type PublicTrip = {
+  id: string;
+  created_at: string;
+  from_text: string;
+  to_text: string;
+  departure_time: string | null;
+  seats: number;
+  notes: string | null;
+  route_geojson?: unknown;
 };
 
-export async function POST(req: Request) {
-  try {
-    const body = (await req.json()) as Partial<MatchRequest>;
+// ---- Types + helpers for GET (coordinate scoring) ----
+type TripRow = {
+  id: string;
+  user_id: string;
+  start_label: string;
+  end_label: string;
+  start_lat: number;
+  start_lng: number;
+  end_lat: number;
+  end_lng: number;
+  distance_m: number | null;
+  duration_s: number | null;
+  created_at: string;
+  route_geojson?: unknown;
+};
 
-    if (!body.from || !body.to) {
-      return NextResponse.json(
-        { ok: false, error: "Missing required fields: from, to" },
-        { status: 400 }
-      );
+function haversineMeters(aLat: number, aLng: number, bLat: number, bLng: number) {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(bLat - aLat);
+  const dLng = toRad(bLng - aLng);
+  const lat1 = toRad(aLat);
+  const lat2 = toRad(bLat);
+
+  const x =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+
+// sample points every ~stepMeters along the polyline
+function sampleLine(line: LineString, stepMeters = 250) {
+  const coords = line.coordinates;
+  if (coords.length < 2) return [];
+
+  const samples: { lat: number; lng: number }[] = [];
+  let acc = 0;
+
+  // always include first point
+  samples.push({ lng: coords[0][0], lat: coords[0][1] });
+
+  for (let i = 1; i < coords.length; i++) {
+    const [lng1, lat1] = coords[i - 1];
+    const [lng2, lat2] = coords[i];
+    const seg = haversineMeters(lat1, lng1, lat2, lng2);
+
+    acc += seg;
+    if (acc >= stepMeters) {
+      samples.push({ lng: lng2, lat: lat2 });
+      acc = 0;
     }
+  }
 
-    // TODO: load candidate trips from DB and compute real scores
-    const matches: MatchResult[] = [
-      {
-        candidateTripId: "example-candidate-id",
-        score: 0.82,
-        reasons: ["Similar route", "Similar time window"],
-      },
-    ];
+  // include last point
+  const last = coords[coords.length - 1];
+  samples.push({ lng: last[0], lat: last[1] });
 
-    // Sort best-first (real code should do this after scoring)
-    matches.sort((a, b) => b.score - a.score);
+  return samples;
+}
 
-    return NextResponse.json({ ok: true, matches });
+// overlap: fraction of rider samples that are within corridorMeters of ANY driver sample
+function overlapFraction(rider: LineString, driver: LineString, step = 250, corridorMeters = 400) {
+  const rPts = sampleLine(rider, step);
+  const dPts = sampleLine(driver, step);
+
+  if (rPts.length === 0 || dPts.length === 0) return 0;
+
+  let hit = 0;
+  for (const rp of rPts) {
+    let ok = false;
+    for (const dp of dPts) {
+      if (haversineMeters(rp.lat, rp.lng, dp.lat, dp.lng) <= corridorMeters) {
+        ok = true;
+        break;
+      }
+    }
+    if (ok) hit++;
+  }
+  return hit / rPts.length;
+}
+
+/**
+ * Score: higher = better
+ * - Start distance (meters): closer is better
+ * - End distance (meters): closer is better
+ * - Trip distance similarity: closer is better (if both have distance_m)
+ */
+function computeScore(params: {
+  riderStart: { lat: number; lng: number };
+  riderEnd: { lat: number; lng: number };
+  trip: TripRow;
+  riderDistanceM?: number | null;
+  riderRoute?: LineString | null;
+}) {
+  const { riderStart, riderEnd, trip, riderDistanceM, riderRoute } = params;
+
+  const dStart = haversineMeters(riderStart.lat, riderStart.lng, trip.start_lat, trip.start_lng);
+  const dEnd = haversineMeters(riderEnd.lat, riderEnd.lng, trip.end_lat, trip.end_lng);
+
+  // Convert distances to a 0..1 score. Tune these thresholds.
+  // Example: within 2km is good, beyond 8km is basically no match.
+  const startScore = 1 - clamp01((dStart - 2000) / (8000 - 2000));
+  const endScore = 1 - clamp01((dEnd - 2000) / (8000 - 2000));
+
+  // Distance similarity (optional)
+  let distScore = 0.5;
+  if (typeof riderDistanceM === "number" && typeof trip.distance_m === "number") {
+    const ratio = Math.min(riderDistanceM, trip.distance_m) / Math.max(riderDistanceM, trip.distance_m);
+    distScore = ratio; // 0..1
+  }
+
+  const driverRoute = lineStringFromGeoJson(trip.route_geojson);
+  const overlap =
+    riderRoute && driverRoute ? overlapFraction(riderRoute, driverRoute, 250, 400) : 0;
+
+  // Weighted total (tweakable)
+  const total = 0.35 * startScore + 0.35 * endScore + 0.1 * distScore + 0.2 * overlap;
+
+  return {
+    score: Math.round(total * 1000) / 1000,
+    dStartM: Math.round(dStart),
+    dEndM: Math.round(dEnd),
+    overlap: Math.round(overlap * 1000) / 1000,
+  };
+}
+
+// =======================
+// POST: text-based matching
+// =======================
+export async function POST(req: Request) {
+  const token = getBearerToken(req);
+  if (!token) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  const supabase = createSupabaseServerClientWithToken(token);
+
+  let body: MatchRequest;
+  try {
+    body = await req.json();
   } catch {
+    return NextResponse.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  const from = body?.from;
+  const to = body?.to;
+  const departureTime = body?.departureTime ?? null;
+  const limit = Math.max(1, Math.min(20, body?.limit ?? 10));
+  const riderRoute = lineStringFromGeoJson(body?.rider_route_geojson);
+
+  if (!from || !to) {
     return NextResponse.json(
-      { ok: false, error: "Invalid JSON body" },
+      { ok: false, error: "Missing required fields: from, to" },
       { status: 400 }
     );
   }
+
+  // Pull candidate trips from the public view
+  // (Optionally you can filter by recency to reduce dataset size)
+  const { data, error } = await supabase
+    .from("trips_public")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(500);
+
+  if (error) {
+    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+  }
+
+  const queryFromN = normalize(from);
+  const queryToN = normalize(to);
+  const queryFromTokens = tokenize(from);
+  const queryToTokens = tokenize(to);
+
+  const scored = (data ?? []).map((t: PublicTrip) => {
+    const candFromN = normalize(t.from_text);
+    const candToN = normalize(t.to_text);
+
+    const reasons: string[] = [];
+
+    // From/to similarity
+    const fromScore =
+      candFromN === queryFromN ? 1 : clamp01(0.6 * jaccard(queryFromTokens, tokenize(t.from_text)));
+    const toScore =
+      candToN === queryToN ? 1 : clamp01(0.6 * jaccard(queryToTokens, tokenize(t.to_text)));
+
+    if (candFromN === queryFromN) reasons.push("Same starting area");
+    if (candToN === queryToN) reasons.push("Same destination area");
+
+    // If there’s some overlap, mention it
+    if (!reasons.length && (fromScore > 0.2 || toScore > 0.2)) reasons.push("Similar route text");
+
+    // Time score (0..1), bonus if within 30–60 mins
+    let timeScore = 0;
+    const md = minutesDiff(departureTime, t.departure_time);
+    if (md !== null) {
+      if (md <= 15) timeScore = 1;
+      else if (md <= 30) timeScore = 0.85;
+      else if (md <= 60) timeScore = 0.65;
+      else if (md <= 120) timeScore = 0.35;
+      else timeScore = 0.1;
+
+      if (md <= 30) reasons.push("Similar departure time");
+      else if (md <= 60) reasons.push("Departure time somewhat close");
+    } else {
+      // no time info: neutral
+      timeScore = 0.4;
+    }
+
+    const driverRoute = lineStringFromGeoJson(t.route_geojson);
+    const overlap =
+      riderRoute && driverRoute ? overlapFraction(riderRoute, driverRoute, 250, 400) : 0;
+
+    if (overlap > 0.2) reasons.push("Route overlap");
+
+    // Weighted total score
+    const score = clamp01(0.35 * fromScore + 0.35 * toScore + 0.1 * timeScore + 0.2 * overlap);
+
+    return {
+      candidateTripId: t.id,
+      score,
+      reasons,
+      overlap: Math.round(overlap * 1000) / 1000,
+      trip: {
+        id: t.id,
+        from_text: t.from_text,
+        to_text: t.to_text,
+        departure_time: t.departure_time,
+        seats: t.seats,
+        notes: t.notes,
+        created_at: t.created_at,
+      },
+    };
+  });
+
+  // Sort best-first, drop very low scores
+  const matches = scored
+    .filter((m) => m.score >= 0.15)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+
+  return NextResponse.json({ ok: true, matches });
+}
+
+// =============================
+// GET: coordinate-based matching
+// =============================
+export async function GET(req: Request) {
+  const url = new URL(req.url);
+
+  const start_lat = Number(url.searchParams.get("start_lat"));
+  const start_lng = Number(url.searchParams.get("start_lng"));
+  const end_lat = Number(url.searchParams.get("end_lat"));
+  const end_lng = Number(url.searchParams.get("end_lng"));
+
+  const rider_distance_m = url.searchParams.get("distance_m");
+  const riderDistanceM = rider_distance_m ? Number(rider_distance_m) : null;
+
+  if (![start_lat, start_lng, end_lat, end_lng].every((n) => Number.isFinite(n))) {
+    return NextResponse.json({ error: "Missing/invalid coordinates" }, { status: 400 });
+  }
+
+  const token = getBearerToken(req);
+  if (!token) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+
+  const supabase = createSupabaseServerClientWithToken(token);
+  const { data: userData, error: userErr } = await supabase.auth.getUser();
+  if (userErr || !userData.user) return NextResponse.json({ error: "Invalid auth" }, { status: 401 });
+
+  // Candidate filtering strategy:
+  // - Pull recent trips (e.g., latest 200)
+  // - Score in JS
+  // Later: add bounding-box filters in SQL for performance
+  const { data: trips, error: tripsErr } = await supabase
+    .from("trips")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(200);
+
+  if (tripsErr) return NextResponse.json({ error: tripsErr.message }, { status: 500 });
+
+  const riderStart = { lat: start_lat, lng: start_lng };
+  const riderEnd = { lat: end_lat, lng: end_lng };
+
+  const ranked = (trips as TripRow[])
+    // Optional: don’t show your own trips
+    .filter((t) => t.user_id !== userData.user!.id)
+    .map((t) => {
+      const s = computeScore({ riderStart, riderEnd, trip: t, riderDistanceM });
+      return { trip: t, ...s };
+    })
+    // Hard cut: only “reasonable” matches
+    .filter((x) => x.dStartM <= 12000 && x.dEndM <= 12000)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 30);
+
+  return NextResponse.json({ matches: ranked });
 }
