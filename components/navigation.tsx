@@ -28,7 +28,7 @@ export function Navigation() {
           <div className="flex h-16 items-center justify-between">
             <Link href="/" className="flex items-center gap-2">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-sm">
-                UR
+                https://hebbkx1anhila5yf.public.blob.vercel-storage.com/image-6KS4Q5YEMQAy4Y1uvmVGM41xMqvUka.png
               </div>
               <span className="font-semibold text-lg text-foreground hidden sm:block">URideYork</span>
             </Link>
