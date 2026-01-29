@@ -17,10 +17,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 export default function AuthPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [role, setRole] = useState<"" | "rider" | "driver" | "both">("");
 
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [isLoading, setIsLoading] = useState(false);
@@ -42,6 +46,17 @@ export default function AuthPage() {
       return false;
     }
 
+    if (mode === "signup") {
+      if (!fullName.trim()) {
+        setError("Full name is required");
+        return false;
+      }
+      if (!role) {
+        setError("Please select your role (rider, driver, or both)");
+        return false;
+      }
+    }
+
     return true;
   };
 
@@ -53,7 +68,17 @@ export default function AuthPage() {
     try {
       const supabase = createSupabaseBrowserClient();
       if (mode === "signup") {
-        const { error } = await supabase.auth.signUp({ email, password });
+        const { error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: {
+              full_name: fullName.trim(),
+              phone: phone.trim() || null,
+              role,
+            },
+          },
+        });
         if (error) {
           setError(error.message);
         } else {
@@ -64,6 +89,15 @@ export default function AuthPage() {
         if (error) {
           setError(error.message);
         } else {
+          if (role || fullName.trim() || phone.trim()) {
+            await supabase.auth.updateUser({
+              data: {
+                ...(fullName.trim() ? { full_name: fullName.trim() } : {}),
+                ...(phone.trim() ? { phone: phone.trim() } : {}),
+                ...(role ? { role } : {}),
+              },
+            });
+          }
           setMsg("Signed in!");
           window.location.href = "/my-trips";
         }
@@ -183,6 +217,40 @@ export default function AuthPage() {
                   <p className="text-xs text-muted-foreground">
                     Must be a valid @my.yorku.ca or @yorku.ca email
                   </p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="fullName">Full Name {mode === "signup" ? "*" : "(optional)"}</Label>
+                  <Input
+                    id="fullName"
+                    placeholder="Your full name"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="phone">Phone (optional)</Label>
+                  <Input
+                    id="phone"
+                    placeholder="(555) 555-5555"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label>Role {mode === "signup" ? "*" : "(optional)"}</Label>
+                  <Select value={role} onValueChange={(v) => setRole(v as typeof role)}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select rider/driver/both" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="rider">Rider</SelectItem>
+                      <SelectItem value="driver">Driver</SelectItem>
+                      <SelectItem value="both">Both</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 <div className="space-y-2">

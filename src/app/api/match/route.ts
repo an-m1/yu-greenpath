@@ -77,6 +77,10 @@ type MatchRequest = {
   departureTime?: string | null;
   limit?: number;
   rider_route_geojson?: unknown;
+  start_lat?: number;
+  start_lng?: number;
+  end_lat?: number;
+  end_lng?: number;
 };
 
 type PublicTrip = {
@@ -88,6 +92,11 @@ type PublicTrip = {
   seats: number;
   notes: string | null;
   route_geojson?: unknown;
+  start_lat?: number | null;
+  start_lng?: number | null;
+  end_lat?: number | null;
+  end_lng?: number | null;
+  max_gap_m?: number | null;
 };
 
 // ---- Types + helpers for GET (coordinate scoring) ----
@@ -104,6 +113,7 @@ type TripRow = {
   duration_s: number | null;
   created_at: string;
   route_geojson?: unknown;
+  max_gap_m?: number | null;
 };
 
 function haversineMeters(aLat: number, aLng: number, bLat: number, bLng: number) {
@@ -240,6 +250,14 @@ export async function POST(req: Request) {
   const departureTime = body?.departureTime ?? null;
   const limit = Math.max(1, Math.min(20, body?.limit ?? 10));
   const riderRoute = lineStringFromGeoJson(body?.rider_route_geojson);
+  const riderStart =
+    typeof body?.start_lat === "number" && typeof body?.start_lng === "number"
+      ? { lat: body.start_lat, lng: body.start_lng }
+      : null;
+  const riderEnd =
+    typeof body?.end_lat === "number" && typeof body?.end_lng === "number"
+      ? { lat: body.end_lat, lng: body.end_lng }
+      : null;
 
   if (!from || !to) {
     return NextResponse.json(
@@ -306,6 +324,29 @@ export async function POST(req: Request) {
 
     if (overlap > 0.2) reasons.push("Route overlap");
 
+    let dStartM: number | undefined;
+    let dEndM: number | undefined;
+    if (
+      riderStart &&
+      riderEnd &&
+      typeof t.start_lat === "number" &&
+      typeof t.start_lng === "number" &&
+      typeof t.end_lat === "number" &&
+      typeof t.end_lng === "number"
+    ) {
+      dStartM = Math.round(haversineMeters(riderStart.lat, riderStart.lng, t.start_lat, t.start_lng));
+      dEndM = Math.round(haversineMeters(riderEnd.lat, riderEnd.lng, t.end_lat, t.end_lng));
+    }
+
+    if (
+      typeof t.max_gap_m === "number" &&
+      typeof dStartM === "number" &&
+      typeof dEndM === "number" &&
+      (dStartM > t.max_gap_m || dEndM > t.max_gap_m)
+    ) {
+      return null;
+    }
+
     // Weighted total score
     const score = clamp01(0.35 * fromScore + 0.35 * toScore + 0.1 * timeScore + 0.2 * overlap);
 
@@ -314,6 +355,8 @@ export async function POST(req: Request) {
       score,
       reasons,
       overlap: Math.round(overlap * 1000) / 1000,
+      dStartM,
+      dEndM,
       trip: {
         id: t.id,
         from_text: t.from_text,
@@ -322,12 +365,19 @@ export async function POST(req: Request) {
         seats: t.seats,
         notes: t.notes,
         created_at: t.created_at,
+        start_lat: t.start_lat ?? undefined,
+        start_lng: t.start_lng ?? undefined,
+        end_lat: t.end_lat ?? undefined,
+        end_lng: t.end_lng ?? undefined,
+        max_gap_m: t.max_gap_m ?? undefined,
+        route_geojson: t.route_geojson ?? undefined,
       },
     };
   });
 
   // Sort best-first, drop very low scores
   const matches = scored
+    .filter((m): m is NonNullable<typeof m> => m !== null)
     .filter((m) => m.score >= 0.15)
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
@@ -381,6 +431,10 @@ export async function GET(req: Request) {
     .map((t) => {
       const s = computeScore({ riderStart, riderEnd, trip: t, riderDistanceM });
       return { trip: t, ...s };
+    })
+    .filter((m) => {
+      if (typeof m.trip.max_gap_m !== "number") return true;
+      return m.dStartM <= m.trip.max_gap_m && m.dEndM <= m.trip.max_gap_m;
     })
     // Hard cut: only “reasonable” matches
     .filter((x) => x.dStartM <= 12000 && x.dEndM <= 12000)

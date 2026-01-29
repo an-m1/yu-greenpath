@@ -3,10 +3,12 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { Home, Search, PlusCircle, Calendar, User, Menu } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet"
+import { createSupabaseBrowserClient } from "@/lib/supabaseClient"
+import type { Session } from "@supabase/supabase-js"
 
 const navItems = [
   { href: "/", label: "Home", icon: Home },
@@ -19,6 +21,39 @@ const navItems = [
 export function Navigation() {
   const pathname = usePathname()
   const [open, setOpen] = useState(false)
+  const [session, setSession] = useState<Session | null>(null)
+  const [role, setRole] = useState<"rider" | "driver" | "both" | null>(null)
+
+  useEffect(() => {
+    const supabase = createSupabaseBrowserClient()
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session ?? null)
+      const r = data.session?.user?.user_metadata?.role
+      setRole(r === "rider" || r === "driver" || r === "both" ? r : null)
+    })
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession)
+      const r = newSession?.user?.user_metadata?.role
+      setRole(r === "rider" || r === "driver" || r === "both" ? r : null)
+    })
+
+    return () => {
+      sub.subscription.unsubscribe()
+    }
+  }, [])
+
+  const visibleNavItems = useMemo(() => {
+    if (role === "rider") {
+      return navItems.filter((item) => item.href !== "/post-trip")
+    }
+    return navItems
+  }, [role])
+
+  const handleSignOut = async () => {
+    const supabase = createSupabaseBrowserClient()
+    await supabase.auth.signOut()
+  }
 
   return (
     <>
@@ -35,7 +70,7 @@ export function Navigation() {
 
             {/* Desktop Links */}
             <nav className="hidden md:flex items-center gap-1">
-              {navItems.map((item) => {
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon
                 const isActive = pathname === item.href
                 return (
@@ -56,6 +91,18 @@ export function Navigation() {
               })}
             </nav>
 
+            <div className="hidden md:flex items-center gap-2">
+              {session ? (
+                <Button variant="outline" onClick={handleSignOut}>
+                  Log out
+                </Button>
+              ) : (
+                <Button asChild>
+                  <Link href="/auth">Sign in</Link>
+                </Button>
+              )}
+            </div>
+
             {/* Mobile Menu Button */}
             <Sheet open={open} onOpenChange={setOpen}>
               <SheetTrigger asChild className="md:hidden">
@@ -66,7 +113,7 @@ export function Navigation() {
               </SheetTrigger>
               <SheetContent side="right" className="w-64">
                 <nav className="flex flex-col gap-2 mt-8">
-                  {navItems.map((item) => {
+                  {visibleNavItems.map((item) => {
                     const Icon = item.icon
                     const isActive = pathname === item.href
                     return (
@@ -86,6 +133,17 @@ export function Navigation() {
                       </Link>
                     )
                   })}
+                  {session ? (
+                    <Button variant="outline" onClick={handleSignOut}>
+                      Log out
+                    </Button>
+                  ) : (
+                    <Button asChild>
+                      <Link href="/auth" onClick={() => setOpen(false)}>
+                        Sign in
+                      </Link>
+                    </Button>
+                  )}
                 </nav>
               </SheetContent>
             </Sheet>
@@ -96,7 +154,7 @@ export function Navigation() {
       {/* Mobile Bottom Navigation */}
       <nav className="fixed bottom-0 left-0 right-0 z-50 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 border-t border-border md:hidden">
         <div className="flex items-center justify-around h-16">
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon
             const isActive = pathname === item.href
             return (

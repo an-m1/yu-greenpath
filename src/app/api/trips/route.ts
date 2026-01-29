@@ -20,6 +20,7 @@ type CreateTripBody = {
   distance_m?: number | null;
   duration_s?: number | null;
   route_geojson?: unknown;
+  max_gap_m?: number | null;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -78,6 +79,14 @@ async function getAuthedSupabase(req: Request) {
     return { ok: false as const, res: NextResponse.json({ error: "Invalid auth" }, { status: 401 }) };
   }
 
+  const role = userData.user.user_metadata?.role;
+  if (role === "rider") {
+    return {
+      ok: false as const,
+      res: NextResponse.json({ error: "Rider accounts cannot post trips." }, { status: 403 }),
+    };
+  }
+
   return { ok: true as const, supabase, user: userData.user };
 }
 
@@ -129,6 +138,7 @@ export async function POST(req: Request) {
   const distance_m = getFiniteNumber(payload.distance_m);
   const duration_s = getFiniteNumber(payload.duration_s);
   const route_geojson = payload.route_geojson;
+  const max_gap_m = getFiniteNumber(payload.max_gap_m);
 
   const hasSimple = !!from && !!to;
   const hasRoute =
@@ -140,13 +150,14 @@ export async function POST(req: Request) {
     typeof duration_s === "number" &&
     distance_m > 0 &&
     duration_s > 0;
+  const hasGap = typeof max_gap_m === "number" && max_gap_m > 0;
 
-  if (!hasSimple || !hasRoute || !hasMetrics) {
+  if (!hasSimple || !hasRoute || !hasMetrics || !hasGap) {
     return NextResponse.json(
       {
         ok: false,
         error:
-          "Missing/invalid fields. Required: (from, to), (start_label, end_label, start_lat, start_lng, end_lat, end_lng), and positive distance_m/duration_s.",
+          "Missing/invalid fields. Required: (from, to), (start_label, end_label, start_lat, start_lng, end_lat, end_lng), positive distance_m/duration_s, and positive max_gap_m.",
       },
       { status: 400 }
     );
@@ -181,6 +192,7 @@ export async function POST(req: Request) {
   insertPayload.end_lng = end_lng!;
   insertPayload.distance_m = Math.round(distance_m!);
   insertPayload.duration_s = Math.round(duration_s!);
+  insertPayload.max_gap_m = Math.round(max_gap_m!);
   if (route_geojson !== undefined) {
     insertPayload.route_geojson = route_geojson;
   }

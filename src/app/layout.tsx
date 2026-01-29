@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from "next"
 import { Inter } from "next/font/google"
 import { Analytics } from "@vercel/analytics/next"
 import { Navigation } from "@/components/navigation"
+import { PwaPrompts } from "@/components/pwa-prompts"
 import "./globals.css"
 import "leaflet/dist/leaflet.css"
 
@@ -58,6 +59,7 @@ export default function RootLayout({
         <main className="min-h-screen pt-16 pb-20 md:pb-0">
           {children}
         </main>
+        <PwaPrompts />
         <Analytics />
       </body>
     </html>

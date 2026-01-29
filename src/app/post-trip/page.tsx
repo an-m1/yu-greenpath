@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   MapPin,
@@ -17,6 +17,7 @@ import {
 
 import { authedFetch } from "@/lib/authedFetch";
 import type { LineString } from "geojson";
+import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,6 +61,7 @@ export default function PostTripPage() {
   const [timeTo, setTimeTo] = useState("");
   const [seats, setSeats] = useState("");
   const [costPerRider, setCostPerRider] = useState("");
+  const [maxGapKm, setMaxGapKm] = useState("10");
   const [notes, setNotes] = useState("");
 
   // ---------- Route + map (UI 2) ----------
@@ -76,9 +78,22 @@ export default function PostTripPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
+  const [role, setRole] = useState<"rider" | "driver" | "both" | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const loadRole = async () => {
+      const supabase = createSupabaseBrowserClient();
+      const { data } = await supabase.auth.getSession();
+      const r = data.session?.user?.user_metadata?.role;
+      setRole(r === "rider" || r === "driver" || r === "both" ? r : null);
+      setAuthChecked(true);
+    };
+    loadRole();
+  }, []);
 
   // YorkU default center
   const center = useMemo(
@@ -96,6 +111,7 @@ export default function PostTripPage() {
     if (!timeFrom) newErrors.timeFrom = "Start time is required";
     if (!timeTo) newErrors.timeTo = "End time is required";
     if (!seats) newErrors.seats = "Number of seats is required";
+    if (!maxGapKm) newErrors.maxGapKm = "Max gap is required";
 
     if (timeFrom && timeTo && timeFrom > timeTo) {
       newErrors.timeTo = "End time must be after start time";
@@ -117,6 +133,7 @@ export default function PostTripPage() {
     setTimeTo("");
     setSeats("");
     setCostPerRider("");
+    setMaxGapKm("10");
     setNotes("");
 
     setStart(null);
@@ -225,6 +242,7 @@ export default function PostTripPage() {
           timeTo,
           seats: Number(seats),
           costPerRider: costPerRider === "" ? null : Number(costPerRider),
+          max_gap_m: Number(maxGapKm) > 0 ? Math.round(Number(maxGapKm) * 1000) : null,
           notes,
 
           // route/map fields (backend can ignore if not used)
@@ -289,6 +307,30 @@ export default function PostTripPage() {
   }
 
   // ---------- Main UI ----------
+  if (authChecked && role === "rider") {
+    return (
+      <div className="container mx-auto px-4 py-8">
+        <div className="max-w-xl mx-auto">
+          <Card className="border-border shadow-sm">
+            <CardHeader>
+              <CardTitle>Drivers Only</CardTitle>
+              <CardDescription>
+                Your account is set to Rider. Switch to Driver or Both to post a trip.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                You can change your role in the Profile tab.
+              </p>
+              <Button asChild>
+                <a href="/profile">Go to Profile</a>
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="container mx-auto px-4 py-8">
       <div className="max-w-xl mx-auto">
@@ -465,6 +507,27 @@ export default function PostTripPage() {
                 <p className="text-xs text-muted-foreground">
                   Leave blank for free rides. Suggested: $3-10 depending on
                   distance.
+                </p>
+              </div>
+
+              {/* Max pickup/dropoff gap */}
+              <div className="space-y-2">
+                <Label htmlFor="maxGapKm">Max pickup/dropoff gap (km) *</Label>
+                <Input
+                  id="maxGapKm"
+                  type="number"
+                  min="1"
+                  max="50"
+                  step="1"
+                  value={maxGapKm}
+                  onChange={(e) => setMaxGapKm(e.target.value)}
+                  className={errors.maxGapKm ? "border-destructive" : ""}
+                />
+                {errors.maxGapKm && (
+                  <p className="text-sm text-destructive">{errors.maxGapKm}</p>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  Riders outside this gap from your start/end won&apos;t be matched.
                 </p>
               </div>
 
