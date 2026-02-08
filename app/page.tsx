@@ -57,7 +57,7 @@ export default function HomePage() {
                 <span className="text-primary">Cut the commute.</span>
               </h1>
               <p className="text-lg md:text-xl text-muted-foreground mb-8 max-w-2xl text-pretty">
-                URideYork connects verified York University students and staff for shared rides 
+                GreenPath connects verified York University students and staff for shared rides 
                 along similar routes. Save money, reduce emissions, and make your commute social.
               </p>
               <div className="flex flex-col sm:flex-row gap-4 justify-center lg:justify-start">
@@ -101,7 +101,7 @@ export default function HomePage() {
             </div>
           </div>
         </div>
-        <div className="absolute inset-0 -z-10 h-full w-full bg-[radial-gradient(ellipse_80%_50%_at_50%_-20%,rgba(178,34,52,0.08),transparent)]" />
+        <div className="absolute inset-0 -z-10 h-full w-full bg-[radial-gradient(ellipse_80%_50%_at_50%_-20%,rgba(46,125,50,0.08),transparent)]" />
       </section>
 
       {/* How It Works Section */}
@@ -151,7 +151,7 @@ export default function HomePage() {
               Built for Safety & Privacy
             </h2>
             <p className="text-muted-foreground text-lg max-w-2xl mx-auto">
-              URideYork is designed with your security in mind
+              GreenPath is designed with your security in mind
             </p>
           </div>
           <div className="grid md:grid-cols-3 gap-6 max-w-4xl mx-auto">
@@ -206,9 +206,9 @@ export default function HomePage() {
           <div className="flex flex-col md:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-2">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-sm">
-                UR
+                GP
               </div>
-              <span className="font-semibold text-foreground">URideYork</span>
+              <span className="font-semibold text-foreground">GreenPath</span>
             </div>
             <p className="text-sm text-muted-foreground text-center md:text-right">
               A York University campus carpool pilot project.{" "}

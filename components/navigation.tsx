@@ -30,12 +30,12 @@ export function Navigation() {
             <Link href="/" className="flex items-center gap-2">
               <Image
                 src="/images/york-logo.png"
-                alt="URideYork"
+                alt="GreenPath"
                 width={36}
                 height={36}
                 className="rounded-full"
               />
-              <span className="font-semibold text-lg text-foreground hidden sm:block">URideYork</span>
+              <span className="font-semibold text-lg text-foreground hidden sm:block">GreenPath</span>
             </Link>
 
             {/* Desktop Links */}

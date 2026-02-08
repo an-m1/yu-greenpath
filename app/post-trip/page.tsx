@@ -296,7 +296,7 @@ export default function PostTripPage() {
                 <AlertCircle className="h-5 w-5 text-muted-foreground mt-0.5 shrink-0" />
                 <p className="text-sm text-muted-foreground">
                   This platform facilitates matching only. Drivers and riders arrange details directly. 
-                  URideYork is not responsible for payments or ride arrangements.
+                  GreenPath is not responsible for payments or ride arrangements.
                 </p>
               </div>
             </CardFooter>
