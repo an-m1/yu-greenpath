@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import Image from "next/image"
 import { usePathname } from "next/navigation"
 import { Home, Search, PlusCircle, Calendar, User, Menu, X } from "lucide-react"
 import { useState } from "react"
@@ -27,10 +28,14 @@ export function Navigation() {
         <div className="container mx-auto px-4">
           <div className="flex h-16 items-center justify-between">
             <Link href="/" className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-sm">
-                UR
-              </div>
-              <span className="font-semibold text-lg text-foreground hidden sm:block">URideYork</span>
+              <Image
+                src="/images/york-logo.png"
+                alt="GreenPath"
+                width={36}
+                height={36}
+                className="rounded-full"
+              />
+              <span className="font-semibold text-lg text-foreground hidden sm:block">GreenPath</span>
             </Link>
 
             {/* Desktop Links */}

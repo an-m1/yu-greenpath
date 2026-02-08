@@ -66,10 +66,10 @@ export default function AuthPage() {
           <div className="text-center mb-8">
             <Link href="/" className="inline-flex items-center gap-2 mb-4">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground font-bold text-lg">
-                UR
+                GP
               </div>
             </Link>
-            <h1 className="text-2xl font-bold text-foreground">Welcome to URideYork</h1>
+            <h1 className="text-2xl font-bold text-foreground">Welcome to GreenPath</h1>
             <p className="text-muted-foreground mt-2">Sign in to start sharing rides</p>
           </div>
 
@@ -161,7 +161,7 @@ export default function AuthPage() {
           </Card>
 
           <p className="text-center text-sm text-muted-foreground mt-6">
-            By continuing, you agree to URideYork&apos;s{" "}
+            By continuing, you agree to GreenPath&apos;s{" "}
             <Link href="#" className="text-primary hover:underline">Terms of Service</Link>
             {" "}and{" "}
             <Link href="#" className="text-primary hover:underline">Privacy Policy</Link>

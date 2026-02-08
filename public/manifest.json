@@ -1,11 +1,11 @@
 {
-  "name": "URideYork - Campus Carpool",
-  "short_name": "URideYork",
+  "name": "GreenPath - Campus Carpool",
+  "short_name": "GreenPath",
   "description": "Share the ride. Cut the commute. York University campus carpool matching platform.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FAFAFA",
-  "theme_color": "#B22234",
+  "theme_color": "#2E7D32",
   "orientation": "portrait-primary",
   "icons": [
     {
