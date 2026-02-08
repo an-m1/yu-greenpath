@@ -8,14 +8,14 @@ import './globals.css'
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: 'GreenPath - Campus Carpool',
+  title: 'Pathfinder - Campus Carpool',
   description: 'Share the ride. Cut the commute. York University campus carpool matching platform.',
   generator: 'v0.app',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'GreenPath',
+    title: 'Pathfinder',
   },
   icons: {
     icon: [
@@ -37,7 +37,7 @@ export const metadata: Metadata = {
 }
 
 export const viewport: Viewport = {
-  themeColor: '#2E7D32',
+  themeColor: '#B22234',
   width: 'device-width',
   initialScale: 1,
   maximumScale: 1,
