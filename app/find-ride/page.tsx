@@ -11,6 +11,8 @@ import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { RideRequestModal } from "@/components/ride-request-modal"
+import { RidePreferencesPanel, defaultPreferences } from "@/components/ride-preferences"
+import type { RidePreferences } from "@/components/ride-preferences"
 
 // Mock data for available rides
 const mockRides = [
@@ -105,6 +107,8 @@ export default function FindRidePage() {
   const [hasSearched, setHasSearched] = useState(false)
   const [selectedRide, setSelectedRide] = useState<Ride | null>(null)
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const [showPreferences, setShowPreferences] = useState(false)
+  const [riderPreferences, setRiderPreferences] = useState<RidePreferences>(defaultPreferences)
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
@@ -202,13 +206,36 @@ export default function FindRidePage() {
                   </Select>
                 </div>
               </div>
-              <Button type="submit" className="w-full md:w-auto" size="lg">
-                <Search className="h-4 w-4 mr-2" />
-                Search Rides
-              </Button>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <Button type="submit" className="w-full sm:w-auto" size="lg">
+                  <Search className="h-4 w-4 mr-2" />
+                  Search Rides
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  onClick={() => setShowPreferences(!showPreferences)}
+                  className="w-full sm:w-auto bg-transparent"
+                >
+                  <Filter className="h-4 w-4 mr-2" />
+                  {showPreferences ? "Hide Preferences" : "Ride Preferences"}
+                </Button>
+              </div>
             </form>
           </CardContent>
         </Card>
+
+        {/* Preferences Panel */}
+        {showPreferences && (
+          <div className="mb-8 animate-in slide-in-from-top-2 fade-in duration-300">
+            <RidePreferencesPanel
+              mode="rider"
+              preferences={riderPreferences}
+              onChange={setRiderPreferences}
+            />
+          </div>
+        )}
 
         {/* Results */}
         <div className="space-y-4">

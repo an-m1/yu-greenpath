@@ -10,6 +10,8 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { RidePreferencesPanel, defaultPreferences } from "@/components/ride-preferences"
+import type { RidePreferences } from "@/components/ride-preferences"
 
 export default function PostTripPage() {
   const [startArea, setStartArea] = useState("")
@@ -23,6 +25,7 @@ export default function PostTripPage() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSuccess, setIsSuccess] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [driverPreferences, setDriverPreferences] = useState<RidePreferences>(defaultPreferences)
 
   const validate = () => {
     const newErrors: Record<string, string> = {}
@@ -104,183 +107,201 @@ export default function PostTripPage() {
           </p>
         </div>
 
-        <Card className="border-border shadow-sm">
-          <CardHeader>
-            <CardTitle>Trip Details</CardTitle>
-            <CardDescription>
-              Fill in the details of your trip. Riders will see this information when searching.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-5">
-              {/* Start Area */}
-              <div className="space-y-2">
-                <Label htmlFor="startArea">Start Area *</Label>
-                <div className="relative">
-                  <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id="startArea"
-                    placeholder="e.g., Vaughan Metropolitan Centre"
-                    value={startArea}
-                    onChange={(e) => setStartArea(e.target.value)}
-                    className={`pl-10 ${errors.startArea ? "border-destructive" : ""}`}
-                  />
-                </div>
-                {errors.startArea && (
-                  <p className="text-sm text-destructive">{errors.startArea}</p>
-                )}
-              </div>
-
-              {/* Destination */}
-              <div className="space-y-2">
-                <Label htmlFor="destination">Destination *</Label>
-                <div className="relative">
-                  <Navigation className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id="destination"
-                    placeholder="e.g., York University (Keele Campus)"
-                    value={destination}
-                    onChange={(e) => setDestination(e.target.value)}
-                    className={`pl-10 ${errors.destination ? "border-destructive" : ""}`}
-                  />
-                </div>
-                {errors.destination && (
-                  <p className="text-sm text-destructive">{errors.destination}</p>
-                )}
-              </div>
-
-              {/* Date */}
-              <div className="space-y-2">
-                <Label htmlFor="date">Date *</Label>
-                <div className="relative">
-                  <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-                  <Input
-                    id="date"
-                    type="date"
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
-                    className={`pl-10 ${errors.date ? "border-destructive" : ""}`}
-                  />
-                </div>
-                {errors.date && (
-                  <p className="text-sm text-destructive">{errors.date}</p>
-                )}
-              </div>
-
-              {/* Time Window */}
-              <div className="grid grid-cols-2 gap-4">
+        <form onSubmit={handleSubmit}>
+          <Card className="border-border shadow-sm">
+            <CardHeader>
+              <CardTitle>Trip Details</CardTitle>
+              <CardDescription>
+                Fill in the details of your trip. Riders will see this information when searching.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-5">
+                {/* Start Area */}
                 <div className="space-y-2">
-                  <Label htmlFor="timeFrom">Departure From *</Label>
+                  <Label htmlFor="startArea">Start Area *</Label>
                   <div className="relative">
-                    <Clock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+                    <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                     <Input
-                      id="timeFrom"
-                      type="time"
-                      value={timeFrom}
-                      onChange={(e) => setTimeFrom(e.target.value)}
-                      className={`pl-10 ${errors.timeFrom ? "border-destructive" : ""}`}
+                      id="startArea"
+                      placeholder="e.g., Vaughan Metropolitan Centre"
+                      value={startArea}
+                      onChange={(e) => setStartArea(e.target.value)}
+                      className={`pl-10 ${errors.startArea ? "border-destructive" : ""}`}
                     />
                   </div>
-                  {errors.timeFrom && (
-                    <p className="text-sm text-destructive">{errors.timeFrom}</p>
+                  {errors.startArea && (
+                    <p className="text-sm text-destructive">{errors.startArea}</p>
                   )}
                 </div>
+
+                {/* Destination */}
                 <div className="space-y-2">
-                  <Label htmlFor="timeTo">Departure To *</Label>
+                  <Label htmlFor="destination">Destination *</Label>
                   <div className="relative">
-                    <Clock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+                    <Navigation className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                     <Input
-                      id="timeTo"
-                      type="time"
-                      value={timeTo}
-                      onChange={(e) => setTimeTo(e.target.value)}
-                      className={`pl-10 ${errors.timeTo ? "border-destructive" : ""}`}
+                      id="destination"
+                      placeholder="e.g., York University (Keele Campus)"
+                      value={destination}
+                      onChange={(e) => setDestination(e.target.value)}
+                      className={`pl-10 ${errors.destination ? "border-destructive" : ""}`}
                     />
                   </div>
-                  {errors.timeTo && (
-                    <p className="text-sm text-destructive">{errors.timeTo}</p>
+                  {errors.destination && (
+                    <p className="text-sm text-destructive">{errors.destination}</p>
                   )}
                 </div>
-              </div>
 
-              {/* Seats */}
-              <div className="space-y-2">
-                <Label htmlFor="seats">Available Seats *</Label>
-                <Select value={seats} onValueChange={setSeats}>
-                  <SelectTrigger className={errors.seats ? "border-destructive" : ""}>
-                    <Users className="h-4 w-4 text-muted-foreground mr-2" />
-                    <SelectValue placeholder="Select number of seats" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="1">1 seat</SelectItem>
-                    <SelectItem value="2">2 seats</SelectItem>
-                    <SelectItem value="3">3 seats</SelectItem>
-                    <SelectItem value="4">4 seats</SelectItem>
-                  </SelectContent>
-                </Select>
-                {errors.seats && (
-                  <p className="text-sm text-destructive">{errors.seats}</p>
-                )}
-              </div>
-
-              {/* Cost Per Rider */}
-              <div className="space-y-2">
-                <Label htmlFor="cost">Cost Contribution per Rider (optional)</Label>
-                <div className="relative">
-                  <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id="cost"
-                    type="number"
-                    min="0"
-                    step="0.50"
-                    placeholder="0.00"
-                    value={costPerRider}
-                    onChange={(e) => setCostPerRider(e.target.value)}
-                    className="pl-10"
-                  />
+                {/* Date */}
+                <div className="space-y-2">
+                  <Label htmlFor="date">Date *</Label>
+                  <div className="relative">
+                    <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+                    <Input
+                      id="date"
+                      type="date"
+                      value={date}
+                      onChange={(e) => setDate(e.target.value)}
+                      className={`pl-10 ${errors.date ? "border-destructive" : ""}`}
+                    />
+                  </div>
+                  {errors.date && (
+                    <p className="text-sm text-destructive">{errors.date}</p>
+                  )}
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  Leave blank for free rides. Suggested: $3-10 depending on distance.
+
+                {/* Time Window */}
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="timeFrom">Departure From *</Label>
+                    <div className="relative">
+                      <Clock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+                      <Input
+                        id="timeFrom"
+                        type="time"
+                        value={timeFrom}
+                        onChange={(e) => setTimeFrom(e.target.value)}
+                        className={`pl-10 ${errors.timeFrom ? "border-destructive" : ""}`}
+                      />
+                    </div>
+                    {errors.timeFrom && (
+                      <p className="text-sm text-destructive">{errors.timeFrom}</p>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="timeTo">Departure To *</Label>
+                    <div className="relative">
+                      <Clock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+                      <Input
+                        id="timeTo"
+                        type="time"
+                        value={timeTo}
+                        onChange={(e) => setTimeTo(e.target.value)}
+                        className={`pl-10 ${errors.timeTo ? "border-destructive" : ""}`}
+                      />
+                    </div>
+                    {errors.timeTo && (
+                      <p className="text-sm text-destructive">{errors.timeTo}</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Seats */}
+                <div className="space-y-2">
+                  <Label htmlFor="seats">Available Seats *</Label>
+                  <Select value={seats} onValueChange={setSeats}>
+                    <SelectTrigger className={errors.seats ? "border-destructive" : ""}>
+                      <Users className="h-4 w-4 text-muted-foreground mr-2" />
+                      <SelectValue placeholder="Select number of seats" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="1">1 seat</SelectItem>
+                      <SelectItem value="2">2 seats</SelectItem>
+                      <SelectItem value="3">3 seats</SelectItem>
+                      <SelectItem value="4">4 seats</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {errors.seats && (
+                    <p className="text-sm text-destructive">{errors.seats}</p>
+                  )}
+                </div>
+
+                {/* Cost Per Rider */}
+                <div className="space-y-2">
+                  <Label htmlFor="cost">Cost Contribution per Rider (optional)</Label>
+                  <div className="relative">
+                    <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      id="cost"
+                      type="number"
+                      min="0"
+                      step="0.50"
+                      placeholder="0.00"
+                      value={costPerRider}
+                      onChange={(e) => setCostPerRider(e.target.value)}
+                      className="pl-10"
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Leave blank for free rides. Suggested: $3-10 depending on distance.
+                  </p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Preferences Panel */}
+          <div className="mt-6">
+            <RidePreferencesPanel
+              mode="driver"
+              preferences={driverPreferences}
+              onChange={setDriverPreferences}
+            />
+          </div>
+
+          {/* Notes & Submit */}
+          <Card className="mt-6 border-border shadow-sm">
+            <CardContent className="pt-6">
+              <div className="space-y-5">
+                {/* Notes */}
+                <div className="space-y-2">
+                  <Label htmlFor="notes">Additional Notes (optional)</Label>
+                  <div className="relative">
+                    <FileText className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                    <Textarea
+                      id="notes"
+                      placeholder="e.g., Taking Highway 407, prefer quiet rides, can pick up near subway station..."
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      className="pl-10 min-h-[100px]"
+                    />
+                  </div>
+                </div>
+
+                <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
+                  {isSubmitting ? (
+                    <span className="flex items-center gap-2">
+                      <span className="h-4 w-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
+                      Posting Trip...
+                    </span>
+                  ) : (
+                    "Post Trip"
+                  )}
+                </Button>
+              </div>
+            </CardContent>
+            <CardFooter>
+              <div className="flex items-start gap-3 p-3 rounded-lg bg-muted w-full">
+                <AlertCircle className="h-5 w-5 text-muted-foreground mt-0.5 shrink-0" />
+                <p className="text-sm text-muted-foreground">
+                  This platform facilitates matching only. Drivers and riders arrange details directly. 
+                  URideYork is not responsible for payments or ride arrangements.
                 </p>
               </div>
-
-              {/* Notes */}
-              <div className="space-y-2">
-                <Label htmlFor="notes">Additional Notes (optional)</Label>
-                <div className="relative">
-                  <FileText className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                  <Textarea
-                    id="notes"
-                    placeholder="e.g., Taking Highway 407, prefer quiet rides, can pick up near subway station..."
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    className="pl-10 min-h-[100px]"
-                  />
-                </div>
-              </div>
-
-              <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
-                {isSubmitting ? (
-                  <span className="flex items-center gap-2">
-                    <span className="h-4 w-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
-                    Posting Trip...
-                  </span>
-                ) : (
-                  "Post Trip"
-                )}
-              </Button>
-            </form>
-          </CardContent>
-          <CardFooter>
-            <div className="flex items-start gap-3 p-3 rounded-lg bg-muted w-full">
-              <AlertCircle className="h-5 w-5 text-muted-foreground mt-0.5 shrink-0" />
-              <p className="text-sm text-muted-foreground">
-                This platform facilitates matching only. Drivers and riders arrange details directly. 
-                URideYork is not responsible for payments or ride arrangements.
-              </p>
-            </div>
-          </CardFooter>
-        </Card>
+            </CardFooter>
+          </Card>
+        </form>
       </div>
     </div>
   )
