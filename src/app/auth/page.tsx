@@ -150,7 +150,7 @@ export default function AuthPage() {
                 UR
               </div>
             </Link>
-            <h1 className="text-2xl font-bold text-foreground">Welcome to URideYork</h1>
+            <h1 className="text-2xl font-bold text-foreground">Welcome to Pathfinder</h1>
             <p className="text-muted-foreground mt-2">Sign in to start sharing rides</p>
           </div>
 
@@ -332,15 +332,11 @@ export default function AuthPage() {
           </Card>
 
           <p className="text-center text-sm text-muted-foreground mt-6">
-            By continuing, you agree to URideYork&apos;s{" "}
-            <Link href="#" className="text-primary hover:underline">
-              Terms of Service
-            </Link>{" "}
-            and{" "}
-            <Link href="#" className="text-primary hover:underline">
-              Privacy Policy
-            </Link>
-          </p>
+            By continuing, you agree to Pathfinder&apos;s{" "}
+            <Link href="#" className="text-primary hover:underline">Terms of Service</Link>
+            {" "}and{" "}
+            <Link href="#" className="text-primary hover:underline">Privacy Policy</Link>
+           </p>
         </div>
       </div>
     </div>

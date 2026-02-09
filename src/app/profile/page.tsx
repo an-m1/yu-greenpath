@@ -12,7 +12,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient"
 
 export default function ProfilePage() {
-  const [mounted, setMounted] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [email, setEmail] = useState("")
   const [name, setName] = useState("")
@@ -31,7 +30,6 @@ export default function ProfilePage() {
   const [licensePlate, setLicensePlate] = useState("")
 
   useEffect(() => {
-    setMounted(true)
     const loadProfile = async () => {
       const supabase = createSupabaseBrowserClient()
       const { data } = await supabase.auth.getSession()
@@ -63,7 +61,7 @@ export default function ProfilePage() {
     loadProfile()
   }, [])
 
-  if (!mounted) {
+  if (isLoading) {
     return (
       <div className="container mx-auto px-4 py-8">
         <div className="max-w-2xl mx-auto">
@@ -393,7 +391,7 @@ export default function ProfilePage() {
                 <div>
                   <p className="font-medium text-foreground mb-1">Your Safety Matters</p>
                   <p className="text-sm text-muted-foreground">
-                    Driver verification helps ensure all drivers on URideYork are properly licensed. 
+                    Driver verification helps ensure all drivers on Pathfinder are properly licensed. 
                     Your personal documents are stored securely and never shared with other users.
                   </p>
                 </div>

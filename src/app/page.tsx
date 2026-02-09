@@ -57,7 +57,7 @@ export default function HomePage() {
                 <span className="text-primary">Cut the commute.</span>
               </h1>
               <p className="text-lg md:text-xl text-muted-foreground mb-8 max-w-2xl text-pretty">
-                URideYork connects verified York University students and staff for shared rides 
+                Pathfinder connects verified York University students and staff for shared rides 
                 along similar routes. Save money, reduce emissions, and make your commute social.
               </p>
               <div className="flex flex-col sm:flex-row gap-4 justify-center lg:justify-start">
@@ -151,7 +151,7 @@ export default function HomePage() {
               Built for Safety & Privacy
             </h2>
             <p className="text-muted-foreground text-lg max-w-2xl mx-auto">
-              URideYork is designed with your security in mind
+              Pathfinder is designed with your security in mind
             </p>
           </div>
           <div className="grid md:grid-cols-3 gap-6 max-w-4xl mx-auto">
@@ -206,9 +206,9 @@ export default function HomePage() {
           <div className="flex flex-col md:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-2">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-sm">
-                UR
+                YU
               </div>
-              <span className="font-semibold text-foreground">URideYork</span>
+              <span className="font-semibold text-foreground">Pathfinder</span>
             </div>
             <p className="text-sm text-muted-foreground text-center md:text-right">
               A York University campus carpool pilot project.{" "}

@@ -9,16 +9,16 @@ import { Label } from "@/components/ui/label"
 
 interface MatchTrip {
   id: string
-  from_text: string
-  to_text: string
-  departure_time: string | null
-  seats: number
-  notes: string | null
+  start_label?: string
+  end_label?: string
+  departure_time?: string | null
+  seats?: number
+  notes?: string | null
+  driver_name?: string
 }
 
 interface MatchResult {
   score: number
-  reasons: string[]
   trip: MatchTrip
 }
 
@@ -55,6 +55,10 @@ export function RideRequestModal({ match, isOpen, onClose }: RideRequestModalPro
   const departureTimeLabel = match.trip.departure_time
     ? new Date(match.trip.departure_time).toLocaleString()
     : "Time TBD"
+  const driverName = match.trip.driver_name ?? "Driver"
+  const pickupLabel = match.trip.start_label ?? "Start"
+  const destinationLabel = match.trip.end_label ?? "Destination"
+  const seats = match.trip.seats ?? 1
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -87,7 +91,7 @@ export function RideRequestModal({ match, isOpen, onClose }: RideRequestModalPro
                   <User className="h-5 w-5 text-primary" />
                 </div>
                 <div>
-                  <p className="font-medium text-foreground">Driver</p>
+                  <p className="font-medium text-foreground">{driverName}</p>
                   <p className="text-sm text-muted-foreground">Trip owner</p>
                 </div>
               </div>
@@ -97,14 +101,14 @@ export function RideRequestModal({ match, isOpen, onClose }: RideRequestModalPro
                 <div className="flex items-start gap-3">
                   <MapPin className="h-4 w-4 text-primary mt-0.5 shrink-0" />
                   <div>
-                    <p className="text-sm font-medium text-foreground">{match.trip.from_text}</p>
+                    <p className="text-sm font-medium text-foreground">{pickupLabel}</p>
                     <p className="text-xs text-muted-foreground">Pickup area</p>
                   </div>
                 </div>
                 <div className="flex items-start gap-3">
                   <Navigation className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
                   <div>
-                    <p className="text-sm font-medium text-foreground">{match.trip.to_text}</p>
+                    <p className="text-sm font-medium text-foreground">{destinationLabel}</p>
                     <p className="text-xs text-muted-foreground">Destination</p>
                   </div>
                 </div>
@@ -119,7 +123,7 @@ export function RideRequestModal({ match, isOpen, onClose }: RideRequestModalPro
                 <div className="flex items-center gap-2">
                   <Users className="h-4 w-4 text-muted-foreground" />
                   <span className="text-sm text-foreground">
-                    {match.trip.seats} seat{match.trip.seats !== 1 ? "s" : ""} available
+                    {seats} seat{seats !== 1 ? "s" : ""} available
                   </span>
                 </div>
               </div>

@@ -1,9 +1,8 @@
 {
-  "name": "URideYork - Campus Carpool",
-  "short_name": "URideYork",
+  "name": "Pathfinder - Campus Carpool",
+  "short_name": "Pathfinder",
   "description": "Share the ride. Cut the commute. York University campus carpool matching platform.",
   "start_url": "/",
-  "scope": "/",
   "display": "standalone",
   "background_color": "#FAFAFA",
   "theme_color": "#B22234",

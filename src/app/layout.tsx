@@ -2,23 +2,20 @@ import React from "react"
 import type { Metadata, Viewport } from "next"
 import { Inter } from "next/font/google"
 import { Analytics } from "@vercel/analytics/next"
-import { Navigation } from "@/components/navigation"
 import { PwaPrompts } from "@/components/pwa-prompts"
 import "./globals.css"
 import "leaflet/dist/leaflet.css"
 
 
-const inter = Inter({ subsets: ["latin"] })
-
 export const metadata: Metadata = {
-  title: 'URideYork - Campus Carpool',
+  title: 'Pathfinder - Campus Carpool',
   description: 'Share the ride. Cut the commute. York University campus carpool matching platform.',
   generator: 'v0.app',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'URideYork',
+    title: 'Pathfinder',
   },
   icons: {
     icon: [
@@ -47,6 +44,10 @@ export const viewport: Viewport = {
   userScalable: false,
 }
 
+const inter = Inter({ subsets: ["latin"] })
+
+import { NavigationClient } from "@/components/navigation-client"
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -55,12 +56,14 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={`${inter.className} antialiased`} suppressHydrationWarning>
-        <Navigation />
+        <header className="fixed top-0 left-0 right-0 z-50 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 border-b border-border">
+          <NavigationClient />
+        </header>
         <main className="min-h-screen pt-16 pb-20 md:pb-0">
           {children}
         </main>
         <PwaPrompts />
-        <Analytics />
+        {process.env.NODE_ENV === "production" && <Analytics />}
       </body>
     </html>
   )

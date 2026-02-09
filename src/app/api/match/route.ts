@@ -91,6 +91,7 @@ type PublicTrip = {
   departure_time: string | null;
   seats: number;
   notes: string | null;
+  driver_preferences?: unknown;
   route_geojson?: unknown;
   start_lat?: number | null;
   start_lng?: number | null;
@@ -112,6 +113,7 @@ type TripRow = {
   distance_m: number | null;
   duration_s: number | null;
   created_at: string;
+  driver_preferences?: unknown;
   route_geojson?: unknown;
   max_gap_m?: number | null;
 };
@@ -365,6 +367,7 @@ export async function POST(req: Request) {
         seats: t.seats,
         notes: t.notes,
         created_at: t.created_at,
+        driver_preferences: t.driver_preferences ?? undefined,
         start_lat: t.start_lat ?? undefined,
         start_lng: t.start_lng ?? undefined,
         end_lat: t.end_lat ?? undefined,

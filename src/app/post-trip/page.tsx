@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import {
   MapPin,
@@ -38,9 +39,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { defaultPreferences, RidePreferencesPanel } from "@/components/ride-preferences";
 
 type LatLng = { lat: number; lng: number };
 type NominatimResult = { display_name: string; lat: string; lon: string };
+type GeoapifyResult = {
+  formatted: string;
+  lat: number;
+  lon: number;
+  place_id?: string;
+  name?: string;
+  address_line1?: string;
+  address_line2?: string;
+};
 
 const OSMMap = dynamic(
   () => import("@/components/osm-map").then((mod) => mod.OSMMap),
@@ -53,6 +64,7 @@ const OSMMap = dynamic(
 );
 
 export default function PostTripPage() {
+  const [mounted, setMounted] = useState(false);
   // ---------- Form fields (UI 1) ----------
   const [startArea, setStartArea] = useState("");
   const [destination, setDestination] = useState("");
@@ -63,6 +75,22 @@ export default function PostTripPage() {
   const [costPerRider, setCostPerRider] = useState("");
   const [maxGapKm, setMaxGapKm] = useState("10");
   const [notes, setNotes] = useState("");
+  const [driverPreferences, setDriverPreferences] = useState(defaultPreferences);
+
+  const [startSuggestions, setStartSuggestions] = useState<GeoapifyResult[]>([]);
+  const [endSuggestions, setEndSuggestions] = useState<GeoapifyResult[]>([]);
+  const [startActive, setStartActive] = useState(0);
+  const [endActive, setEndActive] = useState(0);
+  const [startFocused, setStartFocused] = useState(false);
+  const [endFocused, setEndFocused] = useState(false);
+  const [startLoading, setStartLoading] = useState(false);
+  const [endLoading, setEndLoading] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [endError, setEndError] = useState<string | null>(null);
+  const startInputRef = useRef<HTMLInputElement | null>(null);
+  const endInputRef = useRef<HTMLInputElement | null>(null);
+  const [startDropdownRect, setStartDropdownRect] = useState<DOMRect | null>(null);
+  const [endDropdownRect, setEndDropdownRect] = useState<DOMRect | null>(null);
 
   // ---------- Route + map (UI 2) ----------
   const [start, setStart] = useState<LatLng | null>(null);
@@ -84,6 +112,26 @@ export default function PostTripPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
 
+  const defaultBias = useMemo(() => ({ lat: 43.7735, lng: -79.5019 }), []);
+  const [lastStartBias, setLastStartBias] = useState<LatLng | null>(null);
+  const [lastEndBias, setLastEndBias] = useState<LatLng | null>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const s = window.localStorage.getItem("lastStartBias");
+      const e = window.localStorage.getItem("lastEndBias");
+      if (s) setLastStartBias(JSON.parse(s));
+      if (e) setLastEndBias(JSON.parse(e));
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     const loadRole = async () => {
       const supabase = createSupabaseBrowserClient();
@@ -94,6 +142,143 @@ export default function PostTripPage() {
     };
     loadRole();
   }, []);
+
+  useEffect(() => {
+    if (!startFocused) return;
+    const q = startArea.trim();
+    if (q.length < 2) {
+      setStartSuggestions([]);
+      setStartActive(0);
+      return;
+    }
+
+    const controller = new AbortController();
+    const bias = start ?? lastStartBias ?? defaultBias;
+    const timer = setTimeout(async () => {
+      setStartLoading(true);
+      setStartError(null);
+      try {
+        const res = await fetch(
+          `/api/autocomplete?text=${encodeURIComponent(q)}&biasLat=${bias.lat}&biasLng=${bias.lng}&limit=8`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) {
+          setStartError("Suggestions unavailable");
+          return;
+        }
+        const data = await res.json();
+        const results = Array.isArray(data?.results) ? (data.results as GeoapifyResult[]) : [];
+        setStartSuggestions(results);
+        setStartActive(0);
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        setStartError("Suggestions unavailable");
+      } finally {
+        setStartLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [startArea, startFocused, start, lastStartBias, defaultBias]);
+
+  useEffect(() => {
+    if (!endFocused) return;
+    const q = destination.trim();
+    if (q.length < 2) {
+      setEndSuggestions([]);
+      setEndActive(0);
+      return;
+    }
+
+    const controller = new AbortController();
+    const bias = end ?? lastEndBias ?? defaultBias;
+    const timer = setTimeout(async () => {
+      setEndLoading(true);
+      setEndError(null);
+      try {
+        const res = await fetch(
+          `/api/autocomplete?text=${encodeURIComponent(q)}&biasLat=${bias.lat}&biasLng=${bias.lng}&limit=8`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) {
+          setEndError("Suggestions unavailable");
+          return;
+        }
+        const data = await res.json();
+        const results = Array.isArray(data?.results) ? (data.results as GeoapifyResult[]) : [];
+        setEndSuggestions(results);
+        setEndActive(0);
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        setEndError("Suggestions unavailable");
+      } finally {
+        setEndLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [destination, endFocused, end, lastEndBias, defaultBias]);
+
+  useLayoutEffect(() => {
+    if (!startFocused) return;
+    const update = () => {
+      const rect = startInputRef.current?.getBoundingClientRect() ?? null;
+      setStartDropdownRect(rect);
+    };
+    update();
+    window.addEventListener("scroll", update, true);
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("resize", update);
+    };
+  }, [startFocused, startSuggestions.length, startLoading, startError]);
+
+  useLayoutEffect(() => {
+    if (!endFocused) return;
+    const update = () => {
+      const rect = endInputRef.current?.getBoundingClientRect() ?? null;
+      setEndDropdownRect(rect);
+    };
+    update();
+    window.addEventListener("scroll", update, true);
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("resize", update);
+    };
+  }, [endFocused, endSuggestions.length, endLoading, endError]);
+
+  const handleSelectSuggestion = (kind: "start" | "end", s: GeoapifyResult) => {
+    const coords = { lat: s.lat, lng: s.lon };
+    if (kind === "start") {
+      setStartArea(s.formatted);
+      setStart(coords);
+      setStartLabel(s.formatted);
+      setStartSuggestions([]);
+      setStartActive(0);
+      setLastStartBias(coords);
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("lastStartBias", JSON.stringify(coords));
+      }
+    } else {
+      setDestination(s.formatted);
+      setEnd(coords);
+      setEndLabel(s.formatted);
+      setEndSuggestions([]);
+      setEndActive(0);
+      setLastEndBias(coords);
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("lastEndBias", JSON.stringify(coords));
+      }
+    }
+  };
 
   // YorkU default center
   const center = useMemo(
@@ -363,12 +548,100 @@ export default function PostTripPage() {
                     id="startArea"
                     placeholder="e.g., Vaughan Metropolitan Centre"
                     value={startArea}
-                    onChange={(e) => setStartArea(e.target.value)}
+                    ref={startInputRef}
+                    onChange={(e) => {
+                      setStartArea(e.target.value);
+                      setStart(null);
+                    }}
+                    onFocus={() => setStartFocused(true)}
+                    onBlur={() => setTimeout(() => setStartFocused(false), 150)}
+                    onKeyDown={(e) => {
+                      if (!startSuggestions.length) return;
+                      if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setStartActive((i) => Math.min(i + 1, startSuggestions.length - 1));
+                      } else if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setStartActive((i) => Math.max(i - 1, 0));
+                      } else if (e.key === "Home") {
+                        e.preventDefault();
+                        setStartActive(0);
+                      } else if (e.key === "End") {
+                        e.preventDefault();
+                        setStartActive(startSuggestions.length - 1);
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        const s = startSuggestions[startActive];
+                        if (s) handleSelectSuggestion("start", s);
+                      } else if (e.key === "Escape") {
+                        setStartSuggestions([]);
+                      }
+                    }}
                     className={`pl-10 ${
                       errors.startArea ? "border-destructive" : ""
                     }`}
                   />
                 </div>
+                {mounted &&
+                  startFocused &&
+                  (startLoading || startSuggestions.length > 0 || !!startError) &&
+                  startDropdownRect &&
+                  createPortal(
+                    <div
+                      className="rounded-md border shadow-2xl ring-1 ring-black/10"
+                      style={{
+                        position: "fixed",
+                        top: startDropdownRect.bottom + 4,
+                        left: startDropdownRect.left,
+                        width: startDropdownRect.width,
+                        zIndex: 2147483647,
+                        pointerEvents: "auto",
+                        isolation: "isolate",
+                        backgroundColor: "#ffffff",
+                      }}
+                    >
+                      <div
+                        className="absolute inset-0 bg-white"
+                        style={{ pointerEvents: "none", backgroundColor: "#ffffff" }}
+                      />
+                      <div className="relative z-10">
+                        {startLoading && (
+                          <div className="px-3 py-2 text-xs text-zinc-500">Searching…</div>
+                        )}
+                        {!startLoading && startError && (
+                          <div className="px-3 py-2 text-xs text-red-600">{startError}</div>
+                        )}
+                        {!startLoading && startSuggestions.length === 0 && (
+                          <div className="px-3 py-2 text-xs text-zinc-500">No results</div>
+                        )}
+                        {!startLoading &&
+                          startSuggestions.map((s, idx) => (
+                            <button
+                              key={`${s.place_id ?? s.formatted}-${idx}`}
+                              type="button"
+                              className={`w-full text-left px-3 py-2 text-sm transition-colors hover:bg-zinc-100 ${
+                                idx === startActive ? "bg-zinc-100" : ""
+                              }`}
+                              style={{
+                                cursor: "pointer",
+                                backgroundColor: idx === startActive ? "#f4f4f5" : "transparent",
+                              }}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onMouseEnter={() => setStartActive(idx)}
+                              onClick={() => handleSelectSuggestion("start", s)}
+                            >
+                              <div className="font-medium text-zinc-900">
+                                {s.name ?? s.address_line1 ?? s.formatted}
+                              </div>
+                              <div className="text-xs text-zinc-500">
+                                {s.address_line2 ?? s.formatted}
+                              </div>
+                            </button>
+                          ))}
+                      </div>
+                    </div>,
+                    document.body
+                  )}
                 {errors.startArea && (
                   <p className="text-sm text-destructive">{errors.startArea}</p>
                 )}
@@ -383,12 +656,100 @@ export default function PostTripPage() {
                     id="destination"
                     placeholder="e.g., York University (Keele Campus)"
                     value={destination}
-                    onChange={(e) => setDestination(e.target.value)}
+                    ref={endInputRef}
+                    onChange={(e) => {
+                      setDestination(e.target.value);
+                      setEnd(null);
+                    }}
+                    onFocus={() => setEndFocused(true)}
+                    onBlur={() => setTimeout(() => setEndFocused(false), 150)}
+                    onKeyDown={(e) => {
+                      if (!endSuggestions.length) return;
+                      if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setEndActive((i) => Math.min(i + 1, endSuggestions.length - 1));
+                      } else if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setEndActive((i) => Math.max(i - 1, 0));
+                      } else if (e.key === "Home") {
+                        e.preventDefault();
+                        setEndActive(0);
+                      } else if (e.key === "End") {
+                        e.preventDefault();
+                        setEndActive(endSuggestions.length - 1);
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        const s = endSuggestions[endActive];
+                        if (s) handleSelectSuggestion("end", s);
+                      } else if (e.key === "Escape") {
+                        setEndSuggestions([]);
+                      }
+                    }}
                     className={`pl-10 ${
                       errors.destination ? "border-destructive" : ""
                     }`}
                   />
                 </div>
+                {mounted &&
+                  endFocused &&
+                  (endLoading || endSuggestions.length > 0 || !!endError) &&
+                  endDropdownRect &&
+                  createPortal(
+                    <div
+                      className="rounded-md border shadow-2xl ring-1 ring-black/10"
+                      style={{
+                        position: "fixed",
+                        top: endDropdownRect.bottom + 4,
+                        left: endDropdownRect.left,
+                        width: endDropdownRect.width,
+                        zIndex: 2147483647,
+                        pointerEvents: "auto",
+                        isolation: "isolate",
+                        backgroundColor: "#ffffff",
+                      }}
+                    >
+                      <div
+                        className="absolute inset-0 bg-white"
+                        style={{ pointerEvents: "none", backgroundColor: "#ffffff" }}
+                      />
+                      <div className="relative z-10">
+                        {endLoading && (
+                          <div className="px-3 py-2 text-xs text-zinc-500">Searching…</div>
+                        )}
+                        {!endLoading && endError && (
+                          <div className="px-3 py-2 text-xs text-red-600">{endError}</div>
+                        )}
+                        {!endLoading && endSuggestions.length === 0 && (
+                          <div className="px-3 py-2 text-xs text-zinc-500">No results</div>
+                        )}
+                        {!endLoading &&
+                          endSuggestions.map((s, idx) => (
+                            <button
+                              key={`${s.place_id ?? s.formatted}-${idx}`}
+                              type="button"
+                              className={`w-full text-left px-3 py-2 text-sm transition-colors hover:bg-zinc-100 ${
+                                idx === endActive ? "bg-zinc-100" : ""
+                              }`}
+                              style={{
+                                cursor: "pointer",
+                                backgroundColor: idx === endActive ? "#f4f4f5" : "transparent",
+                              }}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onMouseEnter={() => setEndActive(idx)}
+                              onClick={() => handleSelectSuggestion("end", s)}
+                            >
+                              <div className="font-medium text-zinc-900">
+                                {s.name ?? s.address_line1 ?? s.formatted}
+                              </div>
+                              <div className="text-xs text-zinc-500">
+                                {s.address_line2 ?? s.formatted}
+                              </div>
+                            </button>
+                          ))}
+                      </div>
+                    </div>,
+                    document.body
+                  )}
                 {errors.destination && (
                   <p className="text-sm text-destructive">
                     {errors.destination}
@@ -530,6 +891,15 @@ export default function PostTripPage() {
                   Riders outside this gap from your start/end won&apos;t be matched.
                 </p>
               </div>
+
+              {/* Preferences Panel */}
+                        <div className="mt-6">
+                          <RidePreferencesPanel
+                            mode="driver"
+                            preferences={driverPreferences}
+                            onChange={setDriverPreferences}
+                          />
+                        </div>
 
               {/* Notes */}
               <div className="space-y-2">

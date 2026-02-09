@@ -57,99 +57,100 @@ export function Navigation() {
 
   return (
     <>
-      {/* Desktop Navigation */}
-      <header className="fixed top-0 left-0 right-0 z-50 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 border-b border-border">
-        <div className="container mx-auto px-4">
-          <div className="flex h-16 items-center justify-between">
-            <Link href="/" className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-sm">
-                UR
-              </div>
-              <span className="font-semibold text-lg text-foreground hidden sm:block">URideYork</span>
-            </Link>
+      <div className="container mx-auto px-4">
+        <div className="flex h-16 items-center justify-between">
+          <Link href="/" className="flex items-center gap-2">
+            <img
+              src="/images/york-logo.png"
+              alt="Pathfinder"
+              width={36}
+              height={36}
+              className="rounded-full"
+            />
+            <span className="font-semibold text-lg text-foreground hidden sm:block">Pathfinder</span>
+          </Link>
 
-            {/* Desktop Links */}
-            <nav className="hidden md:flex items-center gap-1">
-              {visibleNavItems.map((item) => {
-                const Icon = item.icon
-                const isActive = pathname === item.href
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className={cn(
-                      "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors",
-                      isActive
-                        ? "bg-primary text-primary-foreground"
-                        : "text-muted-foreground hover:text-foreground hover:bg-muted"
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {item.label}
-                  </Link>
-                )
-              })}
-            </nav>
-
-            <div className="hidden md:flex items-center gap-2">
-              {session ? (
-                <Button variant="outline" onClick={handleSignOut}>
-                  Log out
-                </Button>
-              ) : (
-                <Button asChild>
-                  <Link href="/auth">Sign in</Link>
-                </Button>
-              )}
-            </div>
-
-            {/* Mobile Menu Button */}
-            <Sheet open={open} onOpenChange={setOpen}>
-              <SheetTrigger asChild className="md:hidden">
-                <Button variant="ghost" size="icon">
-                  <Menu className="h-5 w-5" />
-                  <span className="sr-only">Toggle menu</span>
-                </Button>
-              </SheetTrigger>
-              <SheetContent side="right" className="w-64">
-                <nav className="flex flex-col gap-2 mt-8">
-                  {visibleNavItems.map((item) => {
-                    const Icon = item.icon
-                    const isActive = pathname === item.href
-                    return (
-                      <Link
-                        key={item.href}
-                        href={item.href}
-                        onClick={() => setOpen(false)}
-                        className={cn(
-                          "flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-colors",
-                          isActive
-                            ? "bg-primary text-primary-foreground"
-                            : "text-muted-foreground hover:text-foreground hover:bg-muted"
-                        )}
-                      >
-                        <Icon className="h-5 w-5" />
-                        {item.label}
-                      </Link>
-                    )
-                  })}
-                  {session ? (
-                    <Button variant="outline" onClick={handleSignOut}>
-                      Log out
-                    </Button>
-                  ) : (
-                    <Button asChild>
-                      <Link href="/auth" onClick={() => setOpen(false)}>
-                        Sign in
-                      </Link>
-                    </Button>
+          {/* Desktop Links */}
+          <nav className="hidden md:flex items-center gap-1">
+            {visibleNavItems.map((item) => {
+              const Icon = item.icon
+              const isActive = pathname === item.href
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={cn(
+                    "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors",
+                    isActive
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted"
                   )}
-                </nav>
-              </SheetContent>
-            </Sheet>
+                >
+                  <Icon className="h-4 w-4" />
+                  {item.label}
+                </Link>
+              )
+            })}
+          </nav>
+
+          <div className="hidden md:flex items-center gap-2">
+            {session ? (
+              <Button variant="outline" onClick={handleSignOut}>
+                Log out
+              </Button>
+            ) : (
+              <Button asChild>
+                <Link href="/auth">Sign in</Link>
+              </Button>
+            )}
           </div>
+
+          {/* Mobile Menu Button */}
+          <Sheet open={open} onOpenChange={setOpen}>
+            <SheetTrigger asChild className="md:hidden">
+              <Button variant="ghost" size="icon">
+                <Menu className="h-5 w-5" />
+                <span className="sr-only">Toggle menu</span>
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="right" className="w-64">
+              <nav className="flex flex-col gap-2 mt-8">
+                {visibleNavItems.map((item) => {
+                  const Icon = item.icon
+                  const isActive = pathname === item.href
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setOpen(false)}
+                      className={cn(
+                        "flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-colors",
+                        isActive
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                      )}
+                    >
+                      <Icon className="h-5 w-5" />
+                      {item.label}
+                    </Link>
+                  )
+                })}
+                {session ? (
+                  <Button variant="outline" onClick={handleSignOut}>
+                    Log out
+                  </Button>
+                ) : (
+                  <Button asChild>
+                    <Link href="/auth" onClick={() => setOpen(false)}>
+                      Sign in
+                    </Link>
+                  </Button>
+                )}
+              </nav>
+            </SheetContent>
+          </Sheet>
         </div>
-      </header>
+      </div>
 
       {/* Mobile Bottom Navigation */}
       <nav className="fixed bottom-0 left-0 right-0 z-50 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 border-t border-border md:hidden">
