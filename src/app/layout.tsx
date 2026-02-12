@@ -1,7 +1,7 @@
 import React from "react"
 import type { Metadata, Viewport } from "next"
 import { Inter } from "next/font/google"
-import { Analytics } from "@vercel/analytics/next"
+import { Analytics } from "@vercel/analytics/react"
 import { PwaPrompts } from "@/components/pwa-prompts"
 import "./globals.css"
 import "leaflet/dist/leaflet.css"

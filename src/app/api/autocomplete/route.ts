@@ -28,7 +28,7 @@ export async function GET(req: Request) {
 
   const apiKey = process.env.GEOAPIFY_KEY
   if (!apiKey) {
-    return NextResponse.json({ error: "Missing GEOAPIFY_KEY" }, { status: 500 })
+    return NextResponse.json({ results: [] })
   }
 
   const limitParam = Number(url.searchParams.get("limit"))

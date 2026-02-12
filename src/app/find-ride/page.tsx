@@ -9,7 +9,7 @@ import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
 import { authedFetch } from "@/lib/authedFetch"
 import { defaultPreferences, RidePreferences, RidePreferencesPanel } from "@/components/ride-preferences"
 import { RideRequestModal } from "@/components/ride-request-modal"
-import { Clock, Filter, MapPin, Navigation, Search, Users } from "lucide-react"
+import { Clock, Crosshair, Filter, MapPin, Navigation, Search, Users } from "lucide-react"
 
 const MapUI = dynamic(() => import("./_map-ui"), { ssr: false })
 
@@ -173,6 +173,8 @@ export default function FindRidePage() {
   const [endLoading, setEndLoading] = useState(false)
   const [startError, setStartError] = useState<string | null>(null)
   const [endError, setEndError] = useState<string | null>(null)
+  const [locatingStart, setLocatingStart] = useState(false)
+  const [startLocationError, setStartLocationError] = useState<string | null>(null)
 
   const startInputRef = useRef<HTMLInputElement | null>(null)
   const endInputRef = useRef<HTMLInputElement | null>(null)
@@ -417,6 +419,42 @@ export default function FindRidePage() {
     }
   }
 
+  async function handleUseCurrentLocation() {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setStartLocationError("Geolocation is not supported on this device.")
+      return
+    }
+
+    setLocatingStart(true)
+    setStartLocationError(null)
+    try {
+      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 60000,
+        })
+      })
+
+      const coords = {
+        lat: position.coords.latitude,
+        lng: position.coords.longitude,
+      }
+      setStart(coords)
+      setStartText("Current location")
+      setStartSuggestions([])
+      setStartActive(0)
+      setLastStartBias(coords)
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("lastStartBias", JSON.stringify(coords))
+      }
+    } catch {
+      setStartLocationError("Could not access your location. Please allow location permission.")
+    } finally {
+      setLocatingStart(false)
+    }
+  }
+
   async function handleSearch() {
     setLoading(true)
     setError(null)
@@ -515,7 +553,7 @@ export default function FindRidePage() {
               <div className="relative">
                 <input
                   ref={startInputRef}
-                  className="w-full rounded-md border px-3 py-2 text-sm"
+                  className="w-full rounded-md border px-3 py-2 pr-28 text-sm"
                   placeholder="e.g., York University Keele Campus"
                   value={startText}
                   onChange={(e) => {
@@ -547,6 +585,17 @@ export default function FindRidePage() {
                     }
                   }}
                 />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleUseCurrentLocation}
+                  disabled={locatingStart}
+                  className="absolute right-1 top-1/2 h-7 -translate-y-1/2 px-2 text-xs"
+                >
+                  <Crosshair className="mr-1 h-3 w-3" />
+                  {locatingStart ? "Locating..." : "Use current"}
+                </Button>
                 {mounted &&
                   startFocused &&
                   (startLoading || startSuggestions.length > 0 || !!startError) &&
@@ -608,6 +657,7 @@ export default function FindRidePage() {
                     document.body
                   )}
               </div>
+              {startLocationError && <p className="text-xs text-red-600">{startLocationError}</p>}
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium">Destination</label>

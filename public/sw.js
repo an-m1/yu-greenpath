@@ -1,4 +1,4 @@
-const CACHE_NAME = "urideyork-v1";
+const CACHE_NAME = "urideyork-v2";
 const CORE_ASSETS = [
   "/",
   "/manifest.json",
@@ -54,18 +54,34 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Cache Next/static + public assets (cache-first)
+  // App code assets: network-first to avoid stale JS/CSS after normal refresh.
   if (
     url.origin === self.location.origin &&
     (url.pathname.startsWith("/_next/") ||
-      url.pathname.startsWith("/images/") ||
+      url.pathname.endsWith(".css") ||
+      url.pathname.endsWith(".js"))
+  ) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          return response;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Cache images/fonts/icons (cache-first).
+  if (
+    url.origin === self.location.origin &&
+    (url.pathname.startsWith("/images/") ||
       url.pathname.startsWith("/icons/") ||
       url.pathname.endsWith(".png") ||
       url.pathname.endsWith(".jpg") ||
       url.pathname.endsWith(".jpeg") ||
       url.pathname.endsWith(".svg") ||
-      url.pathname.endsWith(".css") ||
-      url.pathname.endsWith(".js") ||
       url.pathname.endsWith(".woff2"))
   ) {
     event.respondWith(
