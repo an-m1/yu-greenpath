@@ -391,7 +391,7 @@ export default function ProfilePage() {
                 <div>
                   <p className="font-medium text-foreground mb-1">Your Safety Matters</p>
                   <p className="text-sm text-muted-foreground">
-                    Driver verification helps ensure all drivers on Pathfinder are properly licensed. 
+                    Driver verification helps ensure all drivers on Green Path are properly licensed. 
                     Your personal documents are stored securely and never shared with other users.
                   </p>
                 </div>

@@ -8,14 +8,14 @@ import "leaflet/dist/leaflet.css"
 
 
 export const metadata: Metadata = {
-  title: 'Pathfinder - Campus Carpool',
+  title: 'Green Path - Campus Carpool',
   description: 'Share the ride. Cut the commute. York University campus carpool matching platform.',
   generator: 'v0.app',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'Pathfinder',
+    title: 'Green Path',
   },
   icons: {
     icon: [

@@ -796,6 +796,7 @@ export default function FindRidePage() {
                 riderEnd={end!}
                 riderRoute={riderRoute!}
                 selectedDriverRoute={selectedDriverRoute}
+                selectedDriverKey={selectedTripId}
                 selectedDriverStart={selectedDriverStart}
                 selectedDriverEnd={selectedDriverEnd}
               />

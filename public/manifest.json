@@ -1,6 +1,6 @@
 {
-  "name": "Pathfinder - Campus Carpool",
-  "short_name": "Pathfinder",
+  "name": "Green Path - Campus Carpool",
+  "short_name": "Green Path",
   "description": "Share the ride. Cut the commute. York University campus carpool matching platform.",
   "start_url": "/",
   "display": "standalone",
