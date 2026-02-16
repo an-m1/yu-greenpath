@@ -47,6 +47,10 @@ function clamp01(x: number) {
   return Math.max(0, Math.min(1, x));
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
 type LineString = { type: "LineString"; coordinates: [number, number][] }; // [lng, lat]
 
 function lineStringFromGeoJson(g: unknown): LineString | null {
@@ -77,17 +81,59 @@ type MatchRequest = {
   departureTime?: string | null;
   limit?: number;
   rider_route_geojson?: unknown;
+  rider_preferences?: unknown;
   start_lat?: number;
   start_lng?: number;
   end_lat?: number;
   end_lng?: number;
 };
 
+type RidePreferences = {
+  maxDetourKm: number;
+  timeFlexibilityMin: number;
+  noiseLevelPreference: number;
+  musicOk: boolean;
+  scentFree: boolean;
+  temperaturePreference: number;
+  luggageSpace: "none" | "small" | "medium" | "large";
+  vehicleSize: "compact" | "sedan" | "suv" | "van";
+  conversationLevel: number;
+  languages: string[];
+  smokingOk: boolean;
+  petsOk: boolean;
+  wheelchairAccessible: boolean;
+  mobilityAidSpace: boolean;
+  verifiedOnly: boolean;
+  sameGenderPreference: boolean;
+};
+
+const defaultRidePreferences: RidePreferences = {
+  maxDetourKm: 5,
+  timeFlexibilityMin: 15,
+  noiseLevelPreference: 50,
+  musicOk: true,
+  scentFree: false,
+  temperaturePreference: 50,
+  luggageSpace: "small",
+  vehicleSize: "sedan",
+  conversationLevel: 50,
+  languages: ["English"],
+  smokingOk: false,
+  petsOk: false,
+  wheelchairAccessible: false,
+  mobilityAidSpace: false,
+  verifiedOnly: true,
+  sameGenderPreference: false,
+};
+
 type PublicTrip = {
   id: string;
+  user_id?: string;
   created_at: string;
   from_text: string;
   to_text: string;
+  start_label?: string | null;
+  end_label?: string | null;
   departure_time: string | null;
   seats: number;
   notes: string | null;
@@ -117,6 +163,102 @@ type TripRow = {
   route_geojson?: unknown;
   max_gap_m?: number | null;
 };
+
+function parseRidePreferences(value: unknown): RidePreferences | null {
+  if (!isRecord(value)) return null;
+
+  const num = (v: unknown, fallback: number) =>
+    typeof v === "number" && Number.isFinite(v) ? v : fallback;
+  const bool = (v: unknown, fallback: boolean) =>
+    typeof v === "boolean" ? v : fallback;
+  const stringArray = (v: unknown, fallback: string[]) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "") : fallback;
+
+  const luggageRaw = value.luggageSpace;
+  const luggageSpace =
+    luggageRaw === "none" || luggageRaw === "small" || luggageRaw === "medium" || luggageRaw === "large"
+      ? luggageRaw
+      : defaultRidePreferences.luggageSpace;
+
+  const vehicleRaw = value.vehicleSize;
+  const vehicleSize =
+    vehicleRaw === "compact" || vehicleRaw === "sedan" || vehicleRaw === "suv" || vehicleRaw === "van"
+      ? vehicleRaw
+      : defaultRidePreferences.vehicleSize;
+
+  return {
+    maxDetourKm: num(value.maxDetourKm, defaultRidePreferences.maxDetourKm),
+    timeFlexibilityMin: num(value.timeFlexibilityMin, defaultRidePreferences.timeFlexibilityMin),
+    noiseLevelPreference: num(value.noiseLevelPreference, defaultRidePreferences.noiseLevelPreference),
+    musicOk: bool(value.musicOk, defaultRidePreferences.musicOk),
+    scentFree: bool(value.scentFree, defaultRidePreferences.scentFree),
+    temperaturePreference: num(value.temperaturePreference, defaultRidePreferences.temperaturePreference),
+    luggageSpace,
+    vehicleSize,
+    conversationLevel: num(value.conversationLevel, defaultRidePreferences.conversationLevel),
+    languages: stringArray(value.languages, defaultRidePreferences.languages),
+    smokingOk: bool(value.smokingOk, defaultRidePreferences.smokingOk),
+    petsOk: bool(value.petsOk, defaultRidePreferences.petsOk),
+    wheelchairAccessible: bool(value.wheelchairAccessible, defaultRidePreferences.wheelchairAccessible),
+    mobilityAidSpace: bool(value.mobilityAidSpace, defaultRidePreferences.mobilityAidSpace),
+    verifiedOnly: bool(value.verifiedOnly, defaultRidePreferences.verifiedOnly),
+    sameGenderPreference: bool(value.sameGenderPreference, defaultRidePreferences.sameGenderPreference),
+  };
+}
+
+function hasLanguageOverlap(driver: RidePreferences, rider: RidePreferences) {
+  if (!driver.languages?.length || !rider.languages?.length) return true;
+  return rider.languages.some((l) => driver.languages.includes(l));
+}
+
+function sizeAtLeast(value: RidePreferences["luggageSpace"], min: RidePreferences["luggageSpace"]) {
+  const order = ["none", "small", "medium", "large"] as const;
+  return order.indexOf(value) >= order.indexOf(min);
+}
+
+function vehicleAtLeast(value: RidePreferences["vehicleSize"], min: RidePreferences["vehicleSize"]) {
+  const order = ["compact", "sedan", "suv", "van"] as const;
+  return order.indexOf(value) >= order.indexOf(min);
+}
+
+function isPreferenceCompatible(driverRaw: unknown, riderRaw: unknown) {
+  const driver = parseRidePreferences(driverRaw);
+  const rider = parseRidePreferences(riderRaw);
+  if (!driver || !rider) return true;
+
+  if (rider.scentFree && !driver.scentFree) return false;
+  if (!rider.smokingOk && driver.smokingOk) return false;
+  if (!rider.petsOk && driver.petsOk) return false;
+  if (!rider.musicOk && driver.musicOk) return false;
+  if (rider.wheelchairAccessible && !driver.wheelchairAccessible) return false;
+  if (rider.mobilityAidSpace && !driver.mobilityAidSpace) return false;
+  if (!hasLanguageOverlap(driver, rider)) return false;
+  if (!sizeAtLeast(driver.luggageSpace, rider.luggageSpace)) return false;
+  if (!vehicleAtLeast(driver.vehicleSize, rider.vehicleSize)) return false;
+
+  const tolerance = 25;
+  if (Math.abs(driver.noiseLevelPreference - rider.noiseLevelPreference) > tolerance) return false;
+  if (Math.abs(driver.temperaturePreference - rider.temperaturePreference) > tolerance) return false;
+  if (Math.abs(driver.conversationLevel - rider.conversationLevel) > tolerance) return false;
+
+  return true;
+}
+
+async function getLatestRiderPreferences(
+  supabase: ReturnType<typeof createSupabaseServerClientWithToken>,
+  userId: string
+): Promise<RidePreferences | null> {
+  const { data, error } = await supabase
+    .from("rider_requests")
+    .select("rider_preferences")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) return null;
+  return parseRidePreferences(data?.rider_preferences);
+}
 
 function haversineMeters(aLat: number, aLng: number, bLat: number, bLng: number) {
   const R = 6371000;
@@ -239,6 +381,10 @@ export async function POST(req: Request) {
   }
 
   const supabase = createSupabaseServerClientWithToken(token);
+  const { data: userData, error: userErr } = await supabase.auth.getUser();
+  if (userErr || !userData.user) {
+    return NextResponse.json({ ok: false, error: "Invalid auth" }, { status: 401 });
+  }
 
   let body: MatchRequest;
   try {
@@ -260,12 +406,33 @@ export async function POST(req: Request) {
     typeof body?.end_lat === "number" && typeof body?.end_lng === "number"
       ? { lat: body.end_lat, lng: body.end_lng }
       : null;
+  let riderPreferences = parseRidePreferences(body?.rider_preferences);
+  if (!riderPreferences) {
+    riderPreferences = await getLatestRiderPreferences(supabase, userData.user.id);
+  }
+  const effectiveRiderPreferences = riderPreferences ?? defaultRidePreferences;
 
   if (!from || !to) {
     return NextResponse.json(
       { ok: false, error: "Missing required fields: from, to" },
       { status: 400 }
     );
+  }
+
+  // Persist rider search + preferences snapshot (best-effort; matching still runs if table is absent).
+  const { error: persistErr } = await supabase.from("rider_requests").insert({
+    user_id: userData.user.id,
+    from_text: from,
+    to_text: to,
+    start_lat: riderStart?.lat ?? null,
+    start_lng: riderStart?.lng ?? null,
+    end_lat: riderEnd?.lat ?? null,
+    end_lng: riderEnd?.lng ?? null,
+    rider_route_geojson: riderRoute,
+    rider_preferences: effectiveRiderPreferences,
+  });
+  if (persistErr && persistErr.code !== "42P01" && persistErr.code !== "42703") {
+    return NextResponse.json({ ok: false, error: persistErr.message }, { status: 500 });
   }
 
   // Pull candidate trips from the public view
@@ -286,6 +453,11 @@ export async function POST(req: Request) {
   const queryToTokens = tokenize(to);
 
   const scored = (data ?? []).map((t: PublicTrip) => {
+    if (typeof t.user_id === "string" && t.user_id === userData.user.id) return null;
+    if (!isPreferenceCompatible(t.driver_preferences, effectiveRiderPreferences)) {
+      return null;
+    }
+
     const candFromN = normalize(t.from_text);
     const candToN = normalize(t.to_text);
 
@@ -361,6 +533,8 @@ export async function POST(req: Request) {
       dEndM,
       trip: {
         id: t.id,
+        start_label: t.start_label ?? undefined,
+        end_label: t.end_label ?? undefined,
         from_text: t.from_text,
         to_text: t.to_text,
         departure_time: t.departure_time,
@@ -385,7 +559,7 @@ export async function POST(req: Request) {
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
 
-  return NextResponse.json({ ok: true, matches });
+  return NextResponse.json({ ok: true, matches, applied_rider_preferences: effectiveRiderPreferences });
 }
 
 // =============================
@@ -412,6 +586,7 @@ export async function GET(req: Request) {
   const supabase = createSupabaseServerClientWithToken(token);
   const { data: userData, error: userErr } = await supabase.auth.getUser();
   if (userErr || !userData.user) return NextResponse.json({ error: "Invalid auth" }, { status: 401 });
+  const riderPreferences = await getLatestRiderPreferences(supabase, userData.user.id);
 
   // Candidate filtering strategy:
   // - Pull recent trips (e.g., latest 200)
@@ -431,6 +606,7 @@ export async function GET(req: Request) {
   const ranked = (trips as TripRow[])
     // Optional: don’t show your own trips
     .filter((t) => t.user_id !== userData.user!.id)
+    .filter((t) => !riderPreferences || isPreferenceCompatible(t.driver_preferences, riderPreferences))
     .map((t) => {
       const s = computeScore({ riderStart, riderEnd, trip: t, riderDistanceM });
       return { trip: t, ...s };

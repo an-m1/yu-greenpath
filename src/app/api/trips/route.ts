@@ -21,6 +21,7 @@ type CreateTripBody = {
   duration_s?: number | null;
   route_geojson?: unknown;
   max_gap_m?: number | null;
+  driver_preferences?: unknown;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -139,6 +140,7 @@ export async function POST(req: Request) {
   const duration_s = getFiniteNumber(payload.duration_s);
   const route_geojson = payload.route_geojson;
   const max_gap_m = getFiniteNumber(payload.max_gap_m);
+  const driver_preferences = isRecord(payload.driver_preferences) ? payload.driver_preferences : null;
 
   const hasSimple = !!from && !!to;
   const hasRoute =
@@ -193,6 +195,7 @@ export async function POST(req: Request) {
   insertPayload.distance_m = Math.round(distance_m!);
   insertPayload.duration_s = Math.round(duration_s!);
   insertPayload.max_gap_m = Math.round(max_gap_m!);
+  insertPayload.driver_preferences = driver_preferences;
   if (route_geojson !== undefined) {
     insertPayload.route_geojson = route_geojson;
   }
@@ -204,8 +207,54 @@ export async function POST(req: Request) {
     .single();
 
   if (error) {
+    if (error.code === "42703" && error.message.includes("driver_preferences")) {
+      return NextResponse.json(
+        { ok: false, error: "Database is missing trips.driver_preferences. Run the SQL migration for preferences support." },
+        { status: 500 }
+      );
+    }
     return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
   }
 
   return NextResponse.json({ ok: true, trip: data }, { status: 201 });
+}
+
+export async function DELETE(req: Request) {
+  const auth = await getAuthedSupabase(req);
+  if (!auth.ok) return auth.res;
+
+  const url = new URL(req.url);
+  let tripId = url.searchParams.get("id");
+
+  if (!tripId) {
+    try {
+      const body: unknown = await req.json();
+      if (isRecord(body) && typeof body.id === "string") {
+        tripId = body.id;
+      }
+    } catch {
+      // ignore body parse failure; handled by validation below
+    }
+  }
+
+  if (!tripId) {
+    return NextResponse.json({ ok: false, error: "Missing trip id" }, { status: 400 });
+  }
+
+  const { data, error } = await auth.supabase
+    .from("trips")
+    .delete()
+    .eq("id", tripId)
+    .eq("user_id", auth.user.id)
+    .select("id");
+
+  if (error) {
+    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+  }
+
+  if (!data || data.length === 0) {
+    return NextResponse.json({ ok: false, error: "Trip not found" }, { status: 404 });
+  }
+
+  return NextResponse.json({ ok: true, deletedId: tripId });
 }

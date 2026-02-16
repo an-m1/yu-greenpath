@@ -55,6 +55,11 @@ type ApiTripsResponse = {
   trips?: unknown[]
 }
 
+type ApiDeleteTripResponse = {
+  ok?: boolean
+  error?: string
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
 }
@@ -121,10 +126,12 @@ function TripCard({
   trip,
   role,
   onRate,
+  onCancel,
 }: {
   trip: Trip
   role: Role
   onRate?: (trip: Trip) => void
+  onCancel?: (trip: Trip) => Promise<void>
 }) {
   const handleAccept = (riderName: string) => {
     // TODO: Connect to backend to accept rider
@@ -136,9 +143,9 @@ function TripCard({
     console.log("Decline rider:", riderName)
   }
 
-  const handleCancel = () => {
-    // TODO: Connect to backend to cancel trip
-    console.log("Cancel trip:", trip.id)
+  const handleCancel = async () => {
+    if (!onCancel) return
+    await onCancel(trip)
   }
 
   const handleMarkComplete = () => {
@@ -358,6 +365,7 @@ export default function MyTripsPage() {
   const [driverTrips, setDriverTrips] = useState<Trip[]>([])
   const [riderTrips, setRiderTrips] = useState<Trip[]>([])
   const [loading, setLoading] = useState(true)
+  const [cancellingTripId, setCancellingTripId] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
   useEffect(() => {
@@ -405,6 +413,27 @@ export default function MyTripsPage() {
     setShowRatingModal(true)
   }
 
+  const handleCancelTrip = async (trip: Trip) => {
+    try {
+      setErr(null)
+      setCancellingTripId(trip.id)
+      const res = await authedFetch(`/api/trips?id=${encodeURIComponent(trip.id)}`, {
+        method: "DELETE",
+      })
+      const data: ApiDeleteTripResponse = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || "Failed to cancel trip")
+      }
+
+      setDriverTrips((prev) => prev.filter((t) => t.id !== trip.id))
+      setRiderTrips((prev) => prev.filter((t) => t.id !== trip.id))
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "Failed to cancel trip")
+    } finally {
+      setCancellingTripId(null)
+    }
+  }
+
   const tabsDisabled = useMemo(() => loading, [loading])
 
   return (
@@ -436,7 +465,13 @@ export default function MyTripsPage() {
               <EmptyState role="driver" />
             ) : (
               driverTrips.map((trip) => (
-                <TripCard key={trip.id} trip={trip} role="driver" onRate={(t) => handleRate(t, "driver")} />
+                <TripCard
+                  key={trip.id}
+                  trip={trip}
+                  role="driver"
+                  onRate={(t) => handleRate(t, "driver")}
+                  onCancel={handleCancelTrip}
+                />
               ))
             )}
           </TabsContent>
@@ -450,11 +485,21 @@ export default function MyTripsPage() {
               <EmptyState role="rider" />
             ) : (
               riderTrips.map((trip) => (
-                <TripCard key={trip.id} trip={trip} role="rider" onRate={(t) => handleRate(t, "rider")} />
+                <TripCard
+                  key={trip.id}
+                  trip={trip}
+                  role="rider"
+                  onRate={(t) => handleRate(t, "rider")}
+                  onCancel={handleCancelTrip}
+                />
               ))
             )}
           </TabsContent>
         </Tabs>
+
+        {cancellingTripId && (
+          <p className="mt-3 text-xs text-muted-foreground">Cancelling trip...</p>
+        )}
       </div>
 
       <RatingModal

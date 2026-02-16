@@ -257,6 +257,7 @@ export default function PostTripPage() {
 
   const handleSelectSuggestion = (kind: "start" | "end", s: GeoapifyResult) => {
     const coords = { lat: s.lat, lng: s.lon };
+    clearRoutePreview();
     if (kind === "start") {
       setStartArea(s.formatted);
       setStart(coords);
@@ -334,6 +335,12 @@ export default function PostTripPage() {
     setIsSuccess(false);
   };
 
+  const clearRoutePreview = () => {
+    setRoute(undefined);
+    setDistanceM(null);
+    setDurationS(null);
+  };
+
   // ---------- Geocode + route preview ----------
   async function geocode(q: string) {
     const endpoint = process.env.NEXT_PUBLIC_GEOCODE_ENDPOINT;
@@ -351,6 +358,19 @@ export default function PostTripPage() {
     };
   }
 
+  async function fetchRouteMetrics(a: LatLng, b: LatLng) {
+    const routeEndpoint = process.env.NEXT_PUBLIC_ROUTE_ENDPOINT;
+    if (!routeEndpoint) throw new Error("Missing NEXT_PUBLIC_ROUTE_ENDPOINT");
+
+    const r = await fetch(`${routeEndpoint}?start=${a.lat},${a.lng}&end=${b.lat},${b.lng}`);
+    const data = await r.json();
+    return {
+      line: data?.routes?.[0]?.geometry as LineString | undefined,
+      distance: typeof data?.routes?.[0]?.distance === "number" ? data.routes[0].distance : null,
+      duration: typeof data?.routes?.[0]?.duration === "number" ? data.routes[0].duration : null,
+    };
+  }
+
   async function previewRoute() {
     setMsg(null);
 
@@ -362,35 +382,28 @@ export default function PostTripPage() {
 
     setIsPreviewing(true);
     try {
-      const a = await geocode(startArea);
-      const b = await geocode(destination);
+      const startPoint = start ?? (await geocode(startArea));
+      const endPoint = end ?? (await geocode(destination));
 
-      if (!a || !b) {
+      if (!startPoint || !endPoint) {
         setMsg("Couldn’t find one of the addresses. Try being more specific.");
         return;
       }
 
-      setStart({ lat: a.lat, lng: a.lng });
-      setEnd({ lat: b.lat, lng: b.lng });
-      setStartLabel(a.label);
-      setEndLabel(b.label);
+      const a = { lat: startPoint.lat, lng: startPoint.lng };
+      const b = { lat: endPoint.lat, lng: endPoint.lng };
+      const startName = "label" in startPoint && typeof startPoint.label === "string" ? startPoint.label : startArea;
+      const endName = "label" in endPoint && typeof endPoint.label === "string" ? endPoint.label : destination;
 
-      const routeEndpoint = process.env.NEXT_PUBLIC_ROUTE_ENDPOINT;
-      if (!routeEndpoint) throw new Error("Missing NEXT_PUBLIC_ROUTE_ENDPOINT");
+      setStart(a);
+      setEnd(b);
+      setStartLabel(startLabel || startName);
+      setEndLabel(endLabel || endName);
 
-      const r = await fetch(
-        `${routeEndpoint}?start=${a.lat},${a.lng}&end=${b.lat},${b.lng}`
-      );
-      const data = await r.json();
-
-      const line: LineString | undefined = data?.routes?.[0]?.geometry;
+      const { line, distance, duration } = await fetchRouteMetrics(a, b);
       setRoute(line);
-
-      const dist = data?.routes?.[0]?.distance;
-      const dur = data?.routes?.[0]?.duration;
-
-      setDistanceM(typeof dist === "number" ? dist : null);
-      setDurationS(typeof dur === "number" ? dur : null);
+      setDistanceM(distance);
+      setDurationS(duration);
 
       if (!line) setMsg("Route service didn’t return a route.");
     } catch (e: unknown) {
@@ -415,6 +428,23 @@ export default function PostTripPage() {
 
     setIsSubmitting(true);
     try {
+      let routeDistanceM = distanceM;
+      let routeDurationS = durationS;
+
+      if (!(typeof routeDistanceM === "number" && routeDistanceM > 0) || !(typeof routeDurationS === "number" && routeDurationS > 0)) {
+        const { line, distance, duration } = await fetchRouteMetrics(start, end);
+        routeDistanceM = distance;
+        routeDurationS = duration;
+        setRoute(line);
+        setDistanceM(distance);
+        setDurationS(duration);
+      }
+
+      if (!(typeof routeDistanceM === "number" && routeDistanceM > 0) || !(typeof routeDurationS === "number" && routeDurationS > 0)) {
+        setMsg("Couldn’t calculate route distance/ETA. Please click Preview Route and try again.");
+        return;
+      }
+
       const res = await authedFetch("/api/trips", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -429,6 +459,7 @@ export default function PostTripPage() {
           costPerRider: costPerRider === "" ? null : Number(costPerRider),
           max_gap_m: Number(maxGapKm) > 0 ? Math.round(Number(maxGapKm) * 1000) : null,
           notes,
+          driver_preferences: driverPreferences,
 
           // route/map fields (backend can ignore if not used)
           start_label: startLabel,
@@ -437,8 +468,8 @@ export default function PostTripPage() {
           start_lng: start.lng,
           end_lat: end.lat,
           end_lng: end.lng,
-          distance_m: distanceM,
-          duration_s: durationS,
+          distance_m: routeDistanceM,
+          duration_s: routeDurationS,
 
           // optional: store geometry if you want (comment out if not needed)
           route_geojson: route ?? null,
@@ -552,6 +583,8 @@ export default function PostTripPage() {
                     onChange={(e) => {
                       setStartArea(e.target.value);
                       setStart(null);
+                      setStartLabel("");
+                      clearRoutePreview();
                     }}
                     onFocus={() => setStartFocused(true)}
                     onBlur={() => setTimeout(() => setStartFocused(false), 150)}
@@ -660,6 +693,8 @@ export default function PostTripPage() {
                     onChange={(e) => {
                       setDestination(e.target.value);
                       setEnd(null);
+                      setEndLabel("");
+                      clearRoutePreview();
                     }}
                     onFocus={() => setEndFocused(true)}
                     onBlur={() => setTimeout(() => setEndFocused(false), 150)}
