@@ -206,3 +206,48 @@ We now have:
 ---
 
 Future updates to UI from v0 can be merged into the existing `src/` structure without repeating the entire setup process.
+
+---
+
+## Ride Request Flow Developer Notes
+
+### What changed
+
+- Rider requests now support:
+  - `passengerCount` (stored as `requested_seats`)
+  - `needsStorage` (stored as `needs_luggage`)
+- Driver accept uses an atomic DB function (`accept_trip_request_atomic`) to avoid seat oversell in concurrent accepts.
+- Seat availability is computed from accepted requests (`trip_requests.status = 'ACCEPTED'`) instead of maintaining a separate `seats_remaining` column.
+- Match results now include lightweight preference compatibility:
+  - `preference_match_percent`
+  - `preference_mismatches`
+  - Mismatches are not filtered out.
+
+### Required migrations
+
+Apply these in Supabase SQL editor:
+
+- `supabase/migrations/20260216_trip_requests.sql`
+- `supabase/migrations/20260216_trip_cancellations.sql`
+- `supabase/migrations/20260216_trip_request_events.sql`
+- `supabase/migrations/20260216_accept_trip_request_atomic.sql`
+
+### Local test flow
+
+1. Start app: `npm run dev`
+2. As rider, open `Find Ride`, request with passenger count + storage toggle.
+3. As driver, open `My Trips` and confirm notification shows passenger count/storage.
+4. Accept request and verify seat count drops by passenger count.
+5. Edit rider request and verify driver gets: `Rider updated request details.`
+6. Cancel rider request and confirm seats become available again.
+7. Cancel driver trip and verify rider sees cancellation notification/history.
+
+### Basic logic tests
+
+Run:
+
+```bash
+npm run test:logic
+```
+
+This validates seat decrement/increment and key request status transition guards.

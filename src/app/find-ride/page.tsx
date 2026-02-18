@@ -29,9 +29,14 @@ type Match = {
     driver_name?: string
     driver_rating?: number
     seats?: number
+    seats_left?: number
     departure_time?: string | null
     notes?: string | null
     driver_preferences?: RidePreferences
+    preference_match_count?: number
+    preference_total?: number
+    preference_match_percent?: number
+    preference_mismatches?: string[]
   }
   score: number
   overlap?: number
@@ -88,42 +93,35 @@ function getMatchScoreColor(score: number) {
   return "border-zinc-300 text-zinc-600 bg-zinc-50"
 }
 
-function hasLanguageOverlap(driver: RidePreferences, rider: RidePreferences) {
-  if (!driver.languages?.length || !rider.languages?.length) return true
-  return rider.languages.some((l) => driver.languages.includes(l))
-}
-
-function sizeAtLeast(value: RidePreferences["luggageSpace"], min: RidePreferences["luggageSpace"]) {
-  const order = ["none", "small", "medium", "large"] as const
-  return order.indexOf(value) >= order.indexOf(min)
-}
-
-function vehicleAtLeast(value: RidePreferences["vehicleSize"], min: RidePreferences["vehicleSize"]) {
-  const order = ["compact", "sedan", "suv", "van"] as const
-  return order.indexOf(value) >= order.indexOf(min)
-}
-
-function isPreferenceCompatible(driver: RidePreferences | undefined, rider: RidePreferences) {
-  if (!driver) return true
-
-  if (rider.scentFree && !driver.scentFree) return false
-  if (!rider.smokingOk && driver.smokingOk) return false
-  if (!rider.petsOk && driver.petsOk) return false
-  if (!rider.musicOk && driver.musicOk) return false
-  if (rider.wheelchairAccessible && !driver.wheelchairAccessible) return false
-  if (rider.mobilityAidSpace && !driver.mobilityAidSpace) return false
-
-  if (!hasLanguageOverlap(driver, rider)) return false
-
-  if (rider.luggageSpace && !sizeAtLeast(driver.luggageSpace, rider.luggageSpace)) return false
-  if (rider.vehicleSize && !vehicleAtLeast(driver.vehicleSize, rider.vehicleSize)) return false
-
-  const tolerance = 25
-  if (Math.abs(driver.noiseLevelPreference - rider.noiseLevelPreference) > tolerance) return false
-  if (Math.abs(driver.temperaturePreference - rider.temperaturePreference) > tolerance) return false
-  if (Math.abs(driver.conversationLevel - rider.conversationLevel) > tolerance) return false
-
-  return true
+function formatMismatchKey(key: string) {
+  switch (key) {
+    case "scentFree":
+      return "perfume/scent"
+    case "smoking":
+      return "smoking"
+    case "pets":
+      return "pets"
+    case "music":
+      return "music"
+    case "wheelchairAccessible":
+      return "wheelchair access"
+    case "mobilityAidSpace":
+      return "mobility aid space"
+    case "languages":
+      return "language"
+    case "luggageSpace":
+      return "luggage space"
+    case "vehicleSize":
+      return "vehicle size"
+    case "noiseLevel":
+      return "noise level"
+    case "temperature":
+      return "temperature"
+    case "conversation":
+      return "conversation"
+    default:
+      return key
+  }
 }
 
 async function geocode(query: string, endpoint: string) {
@@ -212,7 +210,6 @@ export default function FindRidePage() {
   const filteredMatches = useMemo(() => {
     const maxM = maxKm * 1000
     return matches.filter((m) => {
-      if (!isPreferenceCompatible(m.trip.driver_preferences, riderPreferences)) return false
       if (typeof m.dStartM === "number" && typeof m.dEndM === "number") {
         const dStart = m.dStartM
         const dEnd = m.dEndM
@@ -513,11 +510,27 @@ export default function FindRidePage() {
           driver_name: m.trip.driver_name ?? "York Driver",
           driver_rating: m.trip.driver_rating ?? 4.3,
           seats: m.trip.seats ?? 3,
+          seats_left:
+            typeof m.trip.seats_left === "number"
+              ? Math.max(0, m.trip.seats_left)
+              : m.trip.seats ?? 3,
+          preference_match_count: m.trip.preference_match_count ?? 0,
+          preference_total: m.trip.preference_total ?? 0,
+          preference_match_percent:
+            typeof m.trip.preference_match_percent === "number"
+              ? m.trip.preference_match_percent
+              : 100,
+          preference_mismatches: Array.isArray(m.trip.preference_mismatches)
+            ? m.trip.preference_mismatches
+            : [],
         },
       }))
 
       withRating.sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score
+        const bPref = b.trip.preference_match_percent ?? 0
+        const aPref = a.trip.preference_match_percent ?? 0
+        if (bPref !== aPref) return bPref - aPref
         return (b.trip.driver_rating ?? 0) - (a.trip.driver_rating ?? 0)
       })
 
@@ -832,6 +845,7 @@ export default function FindRidePage() {
                       : end && typeof m.trip.end_lat === "number" && typeof m.trip.end_lng === "number"
                       ? haversineMeters(end.lat, end.lng, m.trip.end_lat, m.trip.end_lng)
                       : null
+                  const prefPercent = m.trip.preference_match_percent ?? 100
 
                   return (
                     <button
@@ -857,7 +871,7 @@ export default function FindRidePage() {
                       <div className="mt-2 grid grid-cols-3 gap-2 text-xs text-zinc-700">
                         <div>Pickup gap: {dStart ? (dStart / 1000).toFixed(1) : "-"} km</div>
                         <div>Dropoff gap: {dEnd ? (dEnd / 1000).toFixed(1) : "-"} km</div>
-                        <div>Overlap: {Math.round((m.overlap ?? 0) * 100)}%</div>
+                        <div>Prefs: {prefPercent}%</div>
                       </div>
                     </button>
                   )
@@ -930,6 +944,11 @@ export default function FindRidePage() {
               typeof match.dStartM === "number" && typeof match.dEndM === "number"
                 ? ((match.dStartM + match.dEndM) / 1000).toFixed(1)
                 : "—"
+            const prefPercent = match.trip.preference_match_percent ?? 100
+            const mismatches = Array.isArray(match.trip.preference_mismatches)
+              ? match.trip.preference_mismatches
+              : []
+            const mismatchPrimary = mismatches[0] ? formatMismatchKey(mismatches[0]) : null
 
             return (
               <Card key={match.trip.id} className="border-border hover:border-primary/30 transition-colors">
@@ -978,9 +997,23 @@ export default function FindRidePage() {
                       </div>
                       <div className="flex items-center gap-2 text-sm text-muted-foreground">
                         <Users className="h-4 w-4" />
-                        {match.trip.seats ?? 1} seat{match.trip.seats !== 1 ? "s" : ""} available
+                        {(match.trip.seats_left ?? match.trip.seats ?? 1)} seat
+                        {(match.trip.seats_left ?? match.trip.seats ?? 1) !== 1 ? "s" : ""} left
                       </div>
                       <div className="text-sm text-muted-foreground">~{detourKm} km detour</div>
+                      <div className="text-sm text-muted-foreground">Prefs: {prefPercent}%</div>
+                      {mismatchPrimary && (
+                        <div
+                          className="text-xs text-amber-700"
+                          title={
+                            mismatches.length > 1
+                              ? `Other mismatches: ${mismatches.slice(1).map(formatMismatchKey).join(", ")}`
+                              : undefined
+                          }
+                        >
+                          Mismatch: {mismatchPrimary}
+                        </div>
+                      )}
                     </div>
                     {match.trip.notes && (
                       <p className="text-sm text-muted-foreground italic">&ldquo;{match.trip.notes}&rdquo;</p>
@@ -992,7 +1025,12 @@ export default function FindRidePage() {
                     <p className="text-sm font-medium text-foreground">
                       Cost: <span className="text-muted-foreground font-normal">TBD</span>
                     </p>
-                    <Button onClick={() => handleRequestRide(match)}>Request Ride</Button>
+                    <Button
+                      onClick={() => handleRequestRide(match)}
+                      disabled={(match.trip.seats_left ?? match.trip.seats ?? 1) <= 0}
+                    >
+                      {(match.trip.seats_left ?? match.trip.seats ?? 1) <= 0 ? "Full" : "Request Ride"}
+                    </Button>
                   </div>
                 </CardFooter>
               </Card>
@@ -1007,6 +1045,7 @@ export default function FindRidePage() {
         match={selectedMatch}
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
+        onSubmitted={handleSearch}
       />
    </div>
   )

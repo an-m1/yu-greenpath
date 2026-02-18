@@ -136,6 +136,7 @@ type PublicTrip = {
   end_label?: string | null;
   departure_time: string | null;
   seats: number;
+  seats_left?: number;
   notes: string | null;
   driver_preferences?: unknown;
   route_geojson?: unknown;
@@ -163,6 +164,15 @@ type TripRow = {
   route_geojson?: unknown;
   max_gap_m?: number | null;
 };
+
+function isMissingCancellationSchemaError(error: { code?: string; message?: string } | null) {
+  if (!error) return false;
+  return (
+    error.code === "42P01" ||
+    error.code === "42703" ||
+    (typeof error.message === "string" && error.message.includes("trip_cancellations"))
+  );
+}
 
 function parseRidePreferences(value: unknown): RidePreferences | null {
   if (!isRecord(value)) return null;
@@ -221,27 +231,46 @@ function vehicleAtLeast(value: RidePreferences["vehicleSize"], min: RidePreferen
   return order.indexOf(value) >= order.indexOf(min);
 }
 
-function isPreferenceCompatible(driverRaw: unknown, riderRaw: unknown) {
+type PreferenceSummary = {
+  matchCount: number;
+  totalComparable: number;
+  matchPercent: number;
+  mismatchedKeys: string[];
+};
+
+function preferenceCompatibilitySummary(driverRaw: unknown, riderRaw: unknown): PreferenceSummary {
   const driver = parseRidePreferences(driverRaw);
   const rider = parseRidePreferences(riderRaw);
-  if (!driver || !rider) return true;
+  if (!driver || !rider) {
+    return { matchCount: 0, totalComparable: 0, matchPercent: 100, mismatchedKeys: [] };
+  }
 
-  if (rider.scentFree && !driver.scentFree) return false;
-  if (!rider.smokingOk && driver.smokingOk) return false;
-  if (!rider.petsOk && driver.petsOk) return false;
-  if (!rider.musicOk && driver.musicOk) return false;
-  if (rider.wheelchairAccessible && !driver.wheelchairAccessible) return false;
-  if (rider.mobilityAidSpace && !driver.mobilityAidSpace) return false;
-  if (!hasLanguageOverlap(driver, rider)) return false;
-  if (!sizeAtLeast(driver.luggageSpace, rider.luggageSpace)) return false;
-  if (!vehicleAtLeast(driver.vehicleSize, rider.vehicleSize)) return false;
+  let matchCount = 0;
+  let totalComparable = 0;
+  const mismatchedKeys: string[] = [];
+  const pushResult = (key: string, matched: boolean) => {
+    totalComparable += 1;
+    if (matched) matchCount += 1;
+    else mismatchedKeys.push(key);
+  };
+
+  pushResult("scentFree", !rider.scentFree || driver.scentFree);
+  pushResult("smoking", rider.smokingOk || !driver.smokingOk);
+  pushResult("pets", rider.petsOk || !driver.petsOk);
+  pushResult("music", rider.musicOk || !driver.musicOk);
+  pushResult("wheelchairAccessible", !rider.wheelchairAccessible || driver.wheelchairAccessible);
+  pushResult("mobilityAidSpace", !rider.mobilityAidSpace || driver.mobilityAidSpace);
+  pushResult("languages", hasLanguageOverlap(driver, rider));
+  pushResult("luggageSpace", sizeAtLeast(driver.luggageSpace, rider.luggageSpace));
+  pushResult("vehicleSize", vehicleAtLeast(driver.vehicleSize, rider.vehicleSize));
 
   const tolerance = 25;
-  if (Math.abs(driver.noiseLevelPreference - rider.noiseLevelPreference) > tolerance) return false;
-  if (Math.abs(driver.temperaturePreference - rider.temperaturePreference) > tolerance) return false;
-  if (Math.abs(driver.conversationLevel - rider.conversationLevel) > tolerance) return false;
+  pushResult("noiseLevel", Math.abs(driver.noiseLevelPreference - rider.noiseLevelPreference) <= tolerance);
+  pushResult("temperature", Math.abs(driver.temperaturePreference - rider.temperaturePreference) <= tolerance);
+  pushResult("conversation", Math.abs(driver.conversationLevel - rider.conversationLevel) <= tolerance);
 
-  return true;
+  const matchPercent = totalComparable > 0 ? Math.round((matchCount / totalComparable) * 100) : 100;
+  return { matchCount, totalComparable, matchPercent, mismatchedKeys };
 }
 
 async function getLatestRiderPreferences(
@@ -447,16 +476,47 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
   }
 
+  const candidateTrips = (data ?? []) as PublicTrip[];
+  const candidateTripIds = candidateTrips.map((t) => t.id);
+  const { data: cancellationRows, error: cancellationErr } = await supabase
+    .from("trip_cancellations")
+    .select("trip_id")
+    .in("trip_id", candidateTripIds.length ? candidateTripIds : ["00000000-0000-0000-0000-000000000000"]);
+  if (cancellationErr && !isMissingCancellationSchemaError(cancellationErr)) {
+    return NextResponse.json({ ok: false, error: cancellationErr.message }, { status: 500 });
+  }
+  const cancelledTripIds = new Set(((cancellationRows ?? []) as Array<{ trip_id: string }>).map((r) => r.trip_id));
+  const acceptedSeatMap = new Map<string, number>();
+
+  if (candidateTripIds.length > 0) {
+    const { data: acceptedRows, error: acceptedErr } = await supabase
+      .from("trip_requests")
+      .select("trip_id,requested_seats")
+      .in("trip_id", candidateTripIds)
+      .eq("status", "ACCEPTED");
+
+    if (acceptedErr && acceptedErr.code !== "42P01" && acceptedErr.code !== "42703") {
+      return NextResponse.json({ ok: false, error: acceptedErr.message }, { status: 500 });
+    }
+
+    for (const row of (acceptedRows ?? []) as Array<{ trip_id: string; requested_seats?: number | null }>) {
+      const taken = Number(row.requested_seats ?? 1);
+      acceptedSeatMap.set(row.trip_id, (acceptedSeatMap.get(row.trip_id) ?? 0) + (Number.isFinite(taken) ? taken : 1));
+    }
+  }
+
   const queryFromN = normalize(from);
   const queryToN = normalize(to);
   const queryFromTokens = tokenize(from);
   const queryToTokens = tokenize(to);
 
-  const scored = (data ?? []).map((t: PublicTrip) => {
+  const scored = candidateTrips.map((t: PublicTrip) => {
+    if (cancelledTripIds.has(t.id)) return null;
     if (typeof t.user_id === "string" && t.user_id === userData.user.id) return null;
-    if (!isPreferenceCompatible(t.driver_preferences, effectiveRiderPreferences)) {
-      return null;
-    }
+    const prefSummary = preferenceCompatibilitySummary(t.driver_preferences, effectiveRiderPreferences);
+    const seatsTotal = Math.max(1, Number(t.seats ?? 1));
+    const seatsTaken = acceptedSeatMap.get(t.id) ?? 0;
+    const seatsLeft = Math.max(0, seatsTotal - seatsTaken);
 
     const candFromN = normalize(t.from_text);
     const candToN = normalize(t.to_text);
@@ -538,7 +598,8 @@ export async function POST(req: Request) {
         from_text: t.from_text,
         to_text: t.to_text,
         departure_time: t.departure_time,
-        seats: t.seats,
+        seats: seatsTotal,
+        seats_left: seatsLeft,
         notes: t.notes,
         created_at: t.created_at,
         driver_preferences: t.driver_preferences ?? undefined,
@@ -548,6 +609,10 @@ export async function POST(req: Request) {
         end_lng: t.end_lng ?? undefined,
         max_gap_m: t.max_gap_m ?? undefined,
         route_geojson: t.route_geojson ?? undefined,
+        preference_match_count: prefSummary.matchCount,
+        preference_total: prefSummary.totalComparable,
+        preference_match_percent: prefSummary.matchPercent,
+        preference_mismatches: prefSummary.mismatchedKeys,
       },
     };
   });
@@ -556,7 +621,13 @@ export async function POST(req: Request) {
   const matches = scored
     .filter((m): m is NonNullable<typeof m> => m !== null)
     .filter((m) => m.score >= 0.15)
-    .sort((a, b) => b.score - a.score)
+    // Ranking strategy: keep route score primary; use preference match as tie-breaker.
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const bp = typeof b.trip.preference_match_percent === "number" ? b.trip.preference_match_percent : 0;
+      const ap = typeof a.trip.preference_match_percent === "number" ? a.trip.preference_match_percent : 0;
+      return bp - ap;
+    })
     .slice(0, limit);
 
   return NextResponse.json({ ok: true, matches, applied_rider_preferences: effectiveRiderPreferences });
@@ -603,13 +674,35 @@ export async function GET(req: Request) {
   const riderStart = { lat: start_lat, lng: start_lng };
   const riderEnd = { lat: end_lat, lng: end_lng };
 
+  const tripIds = ((trips ?? []) as TripRow[]).map((t) => t.id);
+  const { data: cancellationRows, error: cancellationErr } = await supabase
+    .from("trip_cancellations")
+    .select("trip_id")
+    .in("trip_id", tripIds.length ? tripIds : ["00000000-0000-0000-0000-000000000000"]);
+  if (cancellationErr && !isMissingCancellationSchemaError(cancellationErr)) {
+    return NextResponse.json({ error: cancellationErr.message }, { status: 500 });
+  }
+  const cancelledTripIds = new Set(((cancellationRows ?? []) as Array<{ trip_id: string }>).map((r) => r.trip_id));
+
   const ranked = (trips as TripRow[])
+    .filter((t) => !cancelledTripIds.has(t.id))
     // Optional: don’t show your own trips
     .filter((t) => t.user_id !== userData.user!.id)
-    .filter((t) => !riderPreferences || isPreferenceCompatible(t.driver_preferences, riderPreferences))
     .map((t) => {
       const s = computeScore({ riderStart, riderEnd, trip: t, riderDistanceM });
-      return { trip: t, ...s };
+      const pref = riderPreferences
+        ? preferenceCompatibilitySummary(t.driver_preferences, riderPreferences)
+        : { matchCount: 0, totalComparable: 0, matchPercent: 100, mismatchedKeys: [] };
+      return {
+        trip: {
+          ...t,
+          preference_match_count: pref.matchCount,
+          preference_total: pref.totalComparable,
+          preference_match_percent: pref.matchPercent,
+          preference_mismatches: pref.mismatchedKeys,
+        },
+        ...s,
+      };
     })
     .filter((m) => {
       if (typeof m.trip.max_gap_m !== "number") return true;
@@ -617,7 +710,12 @@ export async function GET(req: Request) {
     })
     // Hard cut: only “reasonable” matches
     .filter((x) => x.dStartM <= 12000 && x.dEndM <= 12000)
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const bp = typeof b.trip.preference_match_percent === "number" ? b.trip.preference_match_percent : 0;
+      const ap = typeof a.trip.preference_match_percent === "number" ? a.trip.preference_match_percent : 0;
+      return bp - ap;
+    })
     .slice(0, 30);
 
   return NextResponse.json({ matches: ranked });

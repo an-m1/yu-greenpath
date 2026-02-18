@@ -2,10 +2,12 @@
 
 import { useState } from "react"
 import { MapPin, Navigation, Clock, Users, User } from "lucide-react"
+import { authedFetch } from "@/lib/authedFetch"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 
 interface MatchTrip {
   id: string
@@ -13,6 +15,7 @@ interface MatchTrip {
   end_label?: string
   departure_time?: string | null
   seats?: number
+  seats_left?: number
   notes?: string | null
   driver_name?: string
 }
@@ -26,28 +29,61 @@ interface RideRequestModalProps {
   match: MatchResult | null
   isOpen: boolean
   onClose: () => void
+  onSubmitted?: () => Promise<void> | void
 }
 
-export function RideRequestModal({ match, isOpen, onClose }: RideRequestModalProps) {
+export function RideRequestModal({ match, isOpen, onClose, onSubmitted }: RideRequestModalProps) {
   const [message, setMessage] = useState("")
+  const [passengerCount, setPassengerCount] = useState(1)
+  const [needsStorage, setNeedsStorage] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSuccess, setIsSuccess] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const handleSubmit = async () => {
+    if (!match) return
+    const seatsLeft = Math.max(0, match.trip.seats_left ?? match.trip.seats ?? 1)
+    if (seatsLeft <= 0) {
+      setError("This trip is full.")
+      return
+    }
+
     setIsSubmitting(true)
-    
-    // TODO: Connect to backend API to send ride request
-    await new Promise((resolve) => setTimeout(resolve, 1500))
-    
-    setIsSubmitting(false)
-    setIsSuccess(true)
-    
-    // Reset and close after showing success
-    setTimeout(() => {
-      setMessage("")
-      setIsSuccess(false)
-      onClose()
-    }, 2000)
+    setError(null)
+
+    try {
+      const res = await authedFetch("/api/ride-requests", {
+        method: "POST",
+        body: JSON.stringify({
+          trip_id: match.trip.id,
+          passenger_count: passengerCount,
+          requested_seats: passengerCount,
+          needs_storage: needsStorage,
+          needs_luggage: needsStorage,
+          message: message.trim() || null,
+        }),
+      })
+
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || "Failed to send request")
+      }
+
+      await onSubmitted?.()
+      setIsSuccess(true)
+      setTimeout(() => {
+        setMessage("")
+        setPassengerCount(1)
+        setNeedsStorage(false)
+        setError(null)
+        setIsSuccess(false)
+        onClose()
+      }, 1600)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to send request")
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   if (!match) return null
@@ -58,7 +94,7 @@ export function RideRequestModal({ match, isOpen, onClose }: RideRequestModalPro
   const driverName = match.trip.driver_name ?? "Driver"
   const pickupLabel = match.trip.start_label ?? "Start"
   const destinationLabel = match.trip.end_label ?? "Destination"
-  const seats = match.trip.seats ?? 1
+  const seats = Math.max(0, match.trip.seats_left ?? match.trip.seats ?? 1)
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -123,9 +159,30 @@ export function RideRequestModal({ match, isOpen, onClose }: RideRequestModalPro
                 <div className="flex items-center gap-2">
                   <Users className="h-4 w-4 text-muted-foreground" />
                   <span className="text-sm text-foreground">
-                    {seats} seat{seats !== 1 ? "s" : ""} available
+                    {seats} seat{seats !== 1 ? "s" : ""} left
                   </span>
                 </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="passengerCount">Passenger count</Label>
+                <input
+                  id="passengerCount"
+                  type="number"
+                  min={1}
+                  max={Math.max(1, seats)}
+                  value={passengerCount}
+                  onChange={(e) => setPassengerCount(Math.max(1, Math.min(Math.max(1, seats), Number(e.target.value) || 1)))}
+                  className="w-full rounded-md border px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border p-3">
+                <div className="space-y-0.5">
+                  <Label htmlFor="needsStorage">Needs storage space</Label>
+                  <p className="text-xs text-muted-foreground">Let the driver know you need extra storage.</p>
+                </div>
+                <Switch id="needsStorage" checked={needsStorage} onCheckedChange={setNeedsStorage} />
               </div>
 
               {/* Optional Message */}
@@ -139,20 +196,22 @@ export function RideRequestModal({ match, isOpen, onClose }: RideRequestModalPro
                   rows={3}
                 />
               </div>
+
+              {error && <p className="text-sm text-destructive">{error}</p>}
             </div>
 
             <DialogFooter className="flex gap-2 sm:gap-0">
               <Button variant="outline" onClick={onClose}>
                 Cancel
               </Button>
-              <Button onClick={handleSubmit} disabled={isSubmitting}>
+              <Button onClick={handleSubmit} disabled={isSubmitting || seats <= 0}>
                 {isSubmitting ? (
                   <span className="flex items-center gap-2">
                     <span className="h-4 w-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
                     Sending...
                   </span>
                 ) : (
-                  "Send Request"
+                  seats <= 0 ? "Full" : "Send Request"
                 )}
               </Button>
             </DialogFooter>

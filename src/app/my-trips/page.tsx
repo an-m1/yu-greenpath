@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import {
   MapPin,
@@ -12,6 +12,7 @@ import {
   CheckCircle,
   XCircle,
   AlertCircle,
+  Bell,
 } from "lucide-react"
 import { authedFetch } from "@/lib/authedFetch"
 
@@ -26,38 +27,83 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { RatingModal } from "@/components/rating-modal"
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 
-type TripStatus = "Open" | "Requested" | "Confirmed" | "Completed" | "Cancelled"
+type TripStatus =
+  | "OPEN"
+  | "FULL"
+  | "PENDING"
+  | "ACCEPTED"
+  | "REJECTED"
+  | "CANCELLED"
+  | "EXPIRED"
+  | "Open"
+  | "Requested"
+  | "Confirmed"
+  | "Completed"
+  | "Cancelled"
 
 type Role = "driver" | "rider"
+type RequestAction = "ACCEPT" | "REJECT" | "CANCEL"
+
+interface RiderRequest {
+  requestId: string
+  riderUserId?: string
+  name: string
+  status: string
+  requestedSeats: number
+  needsLuggage: boolean
+  requestedAt?: string
+  message?: string | null
+}
 
 interface Trip {
   id: string
+  tripId?: string
   pickupArea: string
   destination: string
   departureTime: string
   date: string
   status: TripStatus
+  statusLabel: string
   costPerRider: number
 
-  // driver-specific
   seatsAvailable?: number
   seatsRequested?: number
-  riders?: { name: string; status: string }[]
+  seatsTotal?: number
+  riders?: RiderRequest[]
 
-  // rider-specific
   driverName?: string
+  requestId?: string
+  needsLuggage?: boolean
+  requestMessage?: string | null
 }
 
 type ApiTripsResponse = {
   ok?: boolean
   error?: string
+  pending_notifications?: number
+  notifications?: unknown[]
   trips?: unknown[]
 }
 
 type ApiDeleteTripResponse = {
   ok?: boolean
   error?: string
+}
+
+interface NotificationItem {
+  id: string
+  scope: "driver" | "rider"
+  tripId?: string
+  requestId?: string
+  kind: string
+  title: string
+  body: string
+  createdAt?: string
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -77,32 +123,83 @@ function getNumber(value: unknown): number | undefined {
   return undefined
 }
 
-const tripStatusSet = new Set<TripStatus>([
-  "Open",
-  "Requested",
-  "Confirmed",
-  "Completed",
-  "Cancelled",
-])
+function normalizeStatus(value: unknown): TripStatus {
+  const raw = getString(value)
+  if (!raw) return "OPEN"
+  const s = raw.toUpperCase()
+  if (s === "OPEN") return "OPEN"
+  if (s === "FULL") return "FULL"
+  if (s === "PENDING") return "PENDING"
+  if (s === "ACCEPTED") return "ACCEPTED"
+  if (s === "REJECTED") return "REJECTED"
+  if (s === "CANCELLED") return "CANCELLED"
+  if (s === "EXPIRED") return "EXPIRED"
+  if (raw === "Open") return "Open"
+  if (raw === "Requested") return "Requested"
+  if (raw === "Confirmed") return "Confirmed"
+  if (raw === "Completed") return "Completed"
+  if (raw === "Cancelled") return "Cancelled"
+  return "OPEN"
+}
+
+function statusLabel(status: TripStatus) {
+  if (status === "OPEN" || status === "Open") return "Open"
+  if (status === "FULL") return "Full"
+  if (status === "PENDING" || status === "Requested") return "Pending"
+  if (status === "ACCEPTED" || status === "Confirmed") return "Accepted"
+  if (status === "REJECTED") return "Rejected"
+  if (status === "CANCELLED" || status === "Cancelled") return "Cancelled"
+  if (status === "EXPIRED") return "Expired"
+  if (status === "Completed") return "Completed"
+  return "Open"
+}
 
 function getStatusBadge(status: TripStatus) {
   switch (status) {
+    case "OPEN":
     case "Open":
       return (
         <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">
           Open
         </Badge>
       )
+    case "FULL":
+      return (
+        <Badge variant="outline" className="bg-zinc-100 text-zinc-700 border-zinc-300">
+          Full
+        </Badge>
+      )
+    case "PENDING":
     case "Requested":
       return (
         <Badge variant="outline" className="bg-yellow-50 text-yellow-700 border-yellow-200">
-          Requested
+          Pending
         </Badge>
       )
+    case "ACCEPTED":
     case "Confirmed":
       return (
         <Badge variant="outline" className="bg-green-50 text-green-700 border-green-200">
-          Confirmed
+          Accepted
+        </Badge>
+      )
+    case "REJECTED":
+      return (
+        <Badge variant="outline" className="bg-red-50 text-red-700 border-red-200">
+          Rejected
+        </Badge>
+      )
+    case "CANCELLED":
+    case "Cancelled":
+      return (
+        <Badge variant="outline" className="bg-red-50 text-red-700 border-red-200">
+          Cancelled
+        </Badge>
+      )
+    case "EXPIRED":
+      return (
+        <Badge variant="outline" className="bg-muted text-muted-foreground">
+          Expired
         </Badge>
       )
     case "Completed":
@@ -111,14 +208,80 @@ function getStatusBadge(status: TripStatus) {
           Completed
         </Badge>
       )
-    case "Cancelled":
-      return (
-        <Badge variant="outline" className="bg-red-50 text-red-700 border-red-200">
-          Cancelled
-        </Badge>
-      )
     default:
       return <Badge variant="outline">{status}</Badge>
+  }
+}
+
+function mapApiTripToUiTrip(t: unknown): Trip {
+  const trip = isRecord(t) ? t : {}
+  const date = getString(trip.date) ?? (getString(trip.created_at) ? String(trip.created_at).slice(0, 10) : "")
+
+  const riders = Array.isArray(trip.riders)
+    ? trip.riders
+        .map((rider) => {
+          if (!isRecord(rider)) return null
+          const requestId = getString(rider.request_id)
+          if (!requestId) return null
+          return {
+            requestId,
+            riderUserId: getString(rider.rider_user_id),
+            name: getString(rider.name) ?? "Rider",
+            status: getString(rider.status) ?? "PENDING",
+            requestedSeats: getNumber(rider.requested_seats) ?? 1,
+            needsLuggage: Boolean(rider.needs_luggage),
+            requestedAt: getString(rider.requested_at),
+            message: getString(rider.message) ?? null,
+          }
+        })
+        .filter((rider): rider is RiderRequest => rider !== null)
+    : undefined
+
+  const status = normalizeStatus(trip.status)
+  const costValue = trip.costPerRider ?? trip.cost_per_rider ?? trip.price
+
+  return {
+    id: String(trip.id ?? ""),
+    tripId: getString(trip.trip_id),
+    pickupArea: getString(trip.pickupArea) ?? getString(trip.from_text) ?? getString(trip.from) ?? "—",
+    destination: getString(trip.destination) ?? getString(trip.to_text) ?? getString(trip.to) ?? "—",
+    departureTime:
+      getString(trip.departureTime) ??
+      getString(trip.time_window) ??
+      getString(trip.departure_time) ??
+      "—",
+    date,
+    status,
+    statusLabel: getString(trip.status_label) ?? statusLabel(status),
+    costPerRider: getNumber(costValue) ?? 0,
+    seatsAvailable: getNumber(trip.seatsAvailable ?? trip.seats_available),
+    seatsRequested: getNumber(trip.seatsRequested ?? trip.seats_requested ?? trip.requested_seats),
+    seatsTotal: getNumber(trip.seats_total),
+    riders,
+    driverName: getString(trip.driverName) ?? getString(trip.driver_name),
+    requestId: getString(trip.request_id),
+    needsLuggage: typeof trip.needs_luggage === "boolean" ? trip.needs_luggage : undefined,
+    requestMessage: getString(trip.message) ?? null,
+  }
+}
+
+function mapApiNotification(n: unknown): NotificationItem | null {
+  const item = isRecord(n) ? n : {}
+  const id = getString(item.id)
+  const scope = getString(item.scope)
+  const kind = getString(item.kind)
+  const title = getString(item.title)
+  const body = getString(item.body)
+  if (!id || (scope !== "driver" && scope !== "rider") || !kind || !title || !body) return null
+  return {
+    id,
+    scope,
+    kind,
+    title,
+    body,
+    tripId: getString(item.trip_id),
+    requestId: getString(item.request_id),
+    createdAt: getString(item.created_at),
   }
 }
 
@@ -127,29 +290,24 @@ function TripCard({
   role,
   onRate,
   onCancel,
+  onReview,
+  onEditRequest,
+  reviewingRequestId,
 }: {
   trip: Trip
   role: Role
   onRate?: (trip: Trip) => void
-  onCancel?: (trip: Trip) => Promise<void>
+  onCancel?: (trip: Trip, role: Role) => Promise<void>
+  onReview?: (requestId: string, action: RequestAction) => Promise<void>
+  onEditRequest?: (trip: Trip) => void
+  reviewingRequestId?: string | null
 }) {
-  const handleAccept = (riderName: string) => {
-    // TODO: Connect to backend to accept rider
-    console.log("Accept rider:", riderName)
-  }
-
-  const handleDecline = (riderName: string) => {
-    // TODO: Connect to backend to decline rider
-    console.log("Decline rider:", riderName)
-  }
-
   const handleCancel = async () => {
     if (!onCancel) return
-    await onCancel(trip)
+    await onCancel(trip, role)
   }
 
   const handleMarkComplete = () => {
-    // TODO: Connect to backend to mark trip as complete
     console.log("Mark complete:", trip.id)
   }
 
@@ -172,19 +330,26 @@ function TripCard({
               </DropdownMenuTrigger>
 
               <DropdownMenuContent align="end">
-                {trip.status === "Confirmed" && (
+                {(trip.status === "ACCEPTED" || trip.status === "Confirmed") && role === "driver" && (
                   <DropdownMenuItem onClick={handleMarkComplete}>
                     <CheckCircle className="h-4 w-4 mr-2" />
                     Mark as Complete
                   </DropdownMenuItem>
                 )}
 
-                {(trip.status === "Open" || trip.status === "Requested") && (
+                {(trip.status === "OPEN" || trip.status === "PENDING" || trip.status === "ACCEPTED") && (
                   <DropdownMenuItem onClick={handleCancel} className="text-destructive">
                     <XCircle className="h-4 w-4 mr-2" />
-                    Cancel Trip
+                    {role === "rider" ? "Cancel Request" : "Cancel Trip"}
                   </DropdownMenuItem>
                 )}
+                {role === "rider" &&
+                  onEditRequest &&
+                  (trip.status === "PENDING" || trip.status === "ACCEPTED") && (
+                    <DropdownMenuItem onClick={() => onEditRequest(trip)}>
+                      Edit Request
+                    </DropdownMenuItem>
+                  )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -215,7 +380,7 @@ function TripCard({
               {trip.departureTime}
             </div>
 
-            {role === "driver" && trip.seatsAvailable !== undefined && (
+            {trip.seatsAvailable !== undefined && (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Users className="h-4 w-4" />
                 {trip.seatsAvailable} seat{trip.seatsAvailable !== 1 ? "s" : ""} left
@@ -229,40 +394,63 @@ function TripCard({
             )}
           </div>
 
-          {/* Driver-specific: Rider requests */}
+          {role === "rider" && trip.seatsRequested !== undefined && (
+            <div className="rounded-lg bg-muted p-2 text-xs text-muted-foreground">
+              Requested {trip.seatsRequested} seat{trip.seatsRequested !== 1 ? "s" : ""}
+              {trip.needsLuggage ? " with luggage/storage" : ""}.
+            </div>
+          )}
+          {role === "rider" && trip.requestMessage && (
+            <div className="rounded-lg border p-2 text-xs text-muted-foreground">{trip.requestMessage}</div>
+          )}
+
           {role === "driver" && trip.riders && trip.riders.length > 0 && (
             <div className="pt-3 border-t border-border">
-              <p className="text-sm font-medium text-foreground mb-2">Riders</p>
+              <p className="text-sm font-medium text-foreground mb-2">Rider requests</p>
               <div className="space-y-2">
-                {trip.riders.map((rider) => (
-                  <div
-                    key={rider.name}
-                    className="flex items-center justify-between p-2 rounded-lg bg-muted"
-                  >
-                    <div className="flex items-center gap-2">
-                      <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center">
-                        <span className="text-sm font-medium text-primary">
-                          {rider.name.charAt(0)}
-                        </span>
+                {trip.riders.map((rider) => {
+                  const isPending = rider.status === "PENDING"
+                  const isReviewing = reviewingRequestId === rider.requestId
+                  return (
+                    <div
+                      key={rider.requestId}
+                      className="flex items-center justify-between p-2 rounded-lg bg-muted"
+                    >
+                      <div className="flex items-center gap-2">
+                        <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center">
+                          <span className="text-sm font-medium text-primary">{rider.name.charAt(0)}</span>
+                        </div>
+                        <div>
+                          <p className="text-sm font-medium text-foreground">{rider.name}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {rider.status} • {rider.requestedSeats} seat{rider.requestedSeats !== 1 ? "s" : ""}
+                            {rider.needsLuggage ? " • luggage" : ""}
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-sm font-medium text-foreground">{rider.name}</p>
-                        <p className="text-xs text-muted-foreground">{rider.status}</p>
-                      </div>
-                    </div>
 
-                    {rider.status === "Pending" && (
-                      <div className="flex gap-2">
-                        <Button size="sm" variant="outline" onClick={() => handleDecline(rider.name)}>
-                          Decline
-                        </Button>
-                        <Button size="sm" onClick={() => handleAccept(rider.name)}>
-                          Accept
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                      {isPending && onReview && (
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={isReviewing}
+                            onClick={() => onReview(rider.requestId, "REJECT")}
+                          >
+                            Reject
+                          </Button>
+                          <Button
+                            size="sm"
+                            disabled={isReviewing}
+                            onClick={() => onReview(rider.requestId, "ACCEPT")}
+                          >
+                            Accept
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             </div>
           )}
@@ -308,55 +496,6 @@ function EmptyState({ role }: { role: Role }) {
   )
 }
 
-/**
- * Maps your API shape into the UI Trip shape.
- * Update this mapping to match your backend fields.
- */
-function mapApiTripToUiTrip(t: unknown): Trip {
-  // best-effort mapping based on your snippet:
-  // { id, from_text, to_text, created_at, ... }
-  const trip = isRecord(t) ? t : {}
-  const date =
-    getString(trip.date) ?? (getString(trip.created_at) ? String(trip.created_at).slice(0, 10) : "")
-
-  const statusValue = getString(trip.status)
-  const status: TripStatus =
-    statusValue && tripStatusSet.has(statusValue as TripStatus) ? (statusValue as TripStatus) : "Open"
-
-  const costValue = trip.costPerRider ?? trip.cost_per_rider ?? trip.price
-
-  const riders = Array.isArray(trip.riders)
-    ? trip.riders
-        .map((rider) => {
-          if (!isRecord(rider)) return null
-          return {
-            name: getString(rider.name) ?? "Unknown",
-            status: getString(rider.status) ?? "Pending",
-          }
-        })
-        .filter((rider): rider is { name: string; status: string } => rider !== null)
-    : undefined
-
-  return {
-    id: String(trip.id ?? ""),
-    pickupArea: getString(trip.pickupArea) ?? getString(trip.from_text) ?? getString(trip.from) ?? "—",
-    destination: getString(trip.destination) ?? getString(trip.to_text) ?? getString(trip.to) ?? "—",
-    departureTime:
-      getString(trip.departureTime) ??
-      getString(trip.time_window) ??
-      getString(trip.departure_time) ??
-      "—",
-    date,
-    status,
-    costPerRider: getNumber(costValue) ?? 0,
-
-    seatsAvailable: getNumber(trip.seatsAvailable ?? trip.seats_available),
-    seatsRequested: getNumber(trip.seatsRequested ?? trip.seats_requested),
-    riders,
-    driverName: getString(trip.driverName) ?? getString(trip.driver_name),
-  }
-}
-
 export default function MyTripsPage() {
   const [showRatingModal, setShowRatingModal] = useState(false)
   const [selectedTrip, setSelectedTrip] = useState<Trip | null>(null)
@@ -365,47 +504,75 @@ export default function MyTripsPage() {
   const [driverTrips, setDriverTrips] = useState<Trip[]>([])
   const [riderTrips, setRiderTrips] = useState<Trip[]>([])
   const [loading, setLoading] = useState(true)
-  const [cancellingTripId, setCancellingTripId] = useState<string | null>(null)
+  const [processingTripId, setProcessingTripId] = useState<string | null>(null)
+  const [reviewingRequestId, setReviewingRequestId] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [notifications, setNotifications] = useState<NotificationItem[]>([])
+  const [editingTrip, setEditingTrip] = useState<Trip | null>(null)
+  const [editSeats, setEditSeats] = useState(1)
+  const [editNeedsLuggage, setEditNeedsLuggage] = useState(false)
+  const [editMessage, setEditMessage] = useState("")
+  const [isEditingRequest, setIsEditingRequest] = useState(false)
+
+  const loadTrips = useCallback(async () => {
+    try {
+      setLoading(true)
+      setErr(null)
+
+      const res = await authedFetch("/api/trips")
+      const data: ApiTripsResponse = await res.json()
+      if (!data?.ok) throw new Error(data?.error || "Failed to load trips")
+
+      const d: Trip[] = []
+      const r: Trip[] = []
+      const mappedNotifications: NotificationItem[] = (data.notifications ?? [])
+        .map(mapApiNotification)
+        .filter((n): n is NotificationItem => n !== null)
+
+      for (const raw of data.trips ?? []) {
+        const uiTrip = mapApiTripToUiTrip(raw)
+        const rawTrip = isRecord(raw) ? raw : {}
+        const roleValue = getString(rawTrip.role)
+        const role: Role = roleValue === "rider" ? "rider" : "driver"
+        if (role === "driver") d.push(uiTrip)
+        else r.push(uiTrip)
+      }
+
+      setDriverTrips(d)
+      setRiderTrips(r)
+      setNotifications(mappedNotifications)
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "Error")
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
-    ;(async () => {
-      try {
-        setLoading(true)
-        setErr(null)
+    void loadTrips()
+  }, [loadTrips])
 
-        // Option A: backend returns { ok, trips } and each trip has a "role" field.
-        // Option B: backend returns only user's trips; you can split by t.role or some flag.
-        const res = await authedFetch("/api/trips")
-        const data: ApiTripsResponse = await res.json()
-
-        if (!data?.ok) throw new Error(data?.error || "Failed to load trips")
-
-        const trips: Trip[] = (data.trips ?? []).map(mapApiTripToUiTrip)
-
-        // Split by role if backend provides it, else fall back to "type" or "is_driver"
-        const d: Trip[] = []
-        const r: Trip[] = []
-
-        for (const raw of data.trips ?? []) {
-          const uiTrip = mapApiTripToUiTrip(raw)
-          const rawTrip = isRecord(raw) ? raw : {}
-          const roleValue = getString(rawTrip.role) ?? getString(rawTrip.type)
-          const role: Role = roleValue === "rider" || rawTrip.is_driver === false ? "rider" : "driver"
-          if (role === "driver") d.push(uiTrip)
-          else r.push(uiTrip)
-        }
-
-        // If backend doesn't provide a role at all, show everything under "As Driver" by default
-        setDriverTrips(d.length ? d : trips)
-        setRiderTrips(r)
-      } catch (e: unknown) {
-        setErr(e instanceof Error ? e.message : "Error")
-      } finally {
-        setLoading(false)
+  const pendingRequests = useMemo(() => {
+    const items: Array<{ trip: Trip; rider: RiderRequest }> = []
+    for (const trip of driverTrips) {
+      for (const rider of trip.riders ?? []) {
+        if (rider.status === "PENDING") items.push({ trip, rider })
       }
-    })()
-  }, [])
+    }
+    return items
+  }, [driverTrips])
+
+  const actionableNotifications = useMemo(() => {
+    const items = [...notifications]
+    const pendingByRequestId = new Map<string, { trip: Trip; rider: RiderRequest }>()
+    for (const item of pendingRequests) {
+      pendingByRequestId.set(item.rider.requestId, item)
+    }
+    return items.map((n) => ({
+      notification: n,
+      pending: n.requestId ? pendingByRequestId.get(n.requestId) : undefined,
+    }))
+  }, [notifications, pendingRequests])
 
   const handleRate = (trip: Trip, role: Role) => {
     setSelectedTrip(trip)
@@ -413,24 +580,87 @@ export default function MyTripsPage() {
     setShowRatingModal(true)
   }
 
-  const handleCancelTrip = async (trip: Trip) => {
+  const handleReviewRequest = async (requestId: string, action: RequestAction) => {
     try {
       setErr(null)
-      setCancellingTripId(trip.id)
+      setReviewingRequestId(requestId)
+      const res = await authedFetch("/api/ride-requests", {
+        method: "PATCH",
+        body: JSON.stringify({ id: requestId, action }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.ok) throw new Error(data?.error || `Failed to ${action.toLowerCase()} request`)
+      await loadTrips()
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "Failed to update request")
+    } finally {
+      setReviewingRequestId(null)
+    }
+  }
+
+  const handleCancel = async (trip: Trip, role: Role) => {
+    try {
+      setErr(null)
+      setProcessingTripId(trip.id)
+
+      if (role === "rider") {
+        if (!trip.requestId) throw new Error("Missing ride request id")
+        const res = await authedFetch("/api/ride-requests", {
+          method: "PATCH",
+          body: JSON.stringify({ id: trip.requestId, action: "CANCEL" }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || !data?.ok) throw new Error(data?.error || "Failed to cancel request")
+        await loadTrips()
+        return
+      }
+
       const res = await authedFetch(`/api/trips?id=${encodeURIComponent(trip.id)}`, {
         method: "DELETE",
       })
       const data: ApiDeleteTripResponse = await res.json().catch(() => ({}))
-      if (!res.ok || !data?.ok) {
-        throw new Error(data?.error || "Failed to cancel trip")
-      }
-
-      setDriverTrips((prev) => prev.filter((t) => t.id !== trip.id))
-      setRiderTrips((prev) => prev.filter((t) => t.id !== trip.id))
+      if (!res.ok || !data?.ok) throw new Error(data?.error || "Failed to cancel trip")
+      await loadTrips()
     } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : "Failed to cancel trip")
+      setErr(e instanceof Error ? e.message : "Failed to cancel")
     } finally {
-      setCancellingTripId(null)
+      setProcessingTripId(null)
+    }
+  }
+
+  const handleOpenEditRequest = (trip: Trip) => {
+    setEditingTrip(trip)
+    setEditSeats(Math.max(1, trip.seatsRequested ?? 1))
+    setEditNeedsLuggage(Boolean(trip.needsLuggage))
+    setEditMessage(trip.requestMessage ?? "")
+  }
+
+  const handleSaveEditRequest = async () => {
+    if (!editingTrip?.requestId) return
+    try {
+      setErr(null)
+      setIsEditingRequest(true)
+      const requestedSeats = Math.max(1, Math.floor(editSeats))
+      const res = await authedFetch("/api/ride-requests", {
+        method: "PATCH",
+        body: JSON.stringify({
+          id: editingTrip.requestId,
+          action: "UPDATE",
+          passenger_count: requestedSeats,
+          requested_seats: requestedSeats,
+          needs_storage: editNeedsLuggage,
+          needs_luggage: editNeedsLuggage,
+          message: editMessage.trim() || null,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.ok) throw new Error(data?.error || "Failed to update request")
+      setEditingTrip(null)
+      await loadTrips()
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "Failed to update request")
+    } finally {
+      setIsEditingRequest(false)
     }
   }
 
@@ -439,11 +669,75 @@ export default function MyTripsPage() {
   return (
     <div className="container mx-auto px-4 py-8">
       <div className="max-w-3xl mx-auto">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-foreground mb-2">My Trips</h1>
-          <p className="text-muted-foreground">Manage your posted trips and ride requests</p>
-          {err && <p className="mt-3 text-sm text-destructive">{err}</p>}
+        <div className="mb-8 flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-3xl font-bold text-foreground mb-2">My Trips</h1>
+            <p className="text-muted-foreground">Manage your posted trips and ride requests</p>
+            {err && <p className="mt-3 text-sm text-destructive">{err}</p>}
+          </div>
+
+          <Sheet>
+            <SheetTrigger asChild>
+              <Button variant="outline" size="icon" className="relative">
+                <Bell className="h-4 w-4" />
+                {notifications.length > 0 && (
+                  <span className="absolute -right-1 -top-1 rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold text-destructive-foreground">
+                    {notifications.length}
+                  </span>
+                )}
+                <span className="sr-only">Notifications</span>
+              </Button>
+            </SheetTrigger>
+            <SheetContent>
+              <SheetHeader>
+                <SheetTitle>Notifications</SheetTitle>
+              </SheetHeader>
+
+              <div className="mt-4 space-y-3">
+                {actionableNotifications.length === 0 && (
+                  <p className="text-sm text-muted-foreground">No notifications yet.</p>
+                )}
+
+                {actionableNotifications.map(({ notification, pending }) => (
+                  <Card key={notification.id}>
+                    <CardContent className="p-3 space-y-2">
+                      <p className="text-sm font-medium text-foreground">{notification.title}</p>
+                      <p className="text-xs text-muted-foreground">{notification.body}</p>
+                      {pending && (
+                        <p className="text-xs text-muted-foreground">
+                          {pending.trip.pickupArea} → {pending.trip.destination}
+                        </p>
+                      )}
+                      {notification.createdAt && (
+                        <p className="text-xs text-muted-foreground">
+                          {new Date(notification.createdAt).toLocaleString()}
+                        </p>
+                      )}
+                      {pending && pending.rider.status === "PENDING" && (
+                        <div className="flex gap-2 pt-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={reviewingRequestId === pending.rider.requestId}
+                            onClick={() => handleReviewRequest(pending.rider.requestId, "REJECT")}
+                          >
+                            Reject
+                          </Button>
+                          <Button
+                            size="sm"
+                            disabled={reviewingRequestId === pending.rider.requestId}
+                            onClick={() => handleReviewRequest(pending.rider.requestId, "ACCEPT")}
+                          >
+                            Accept
+                          </Button>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            </SheetContent>
+          </Sheet>
         </div>
 
         <Tabs defaultValue="driver" className="space-y-6">
@@ -470,7 +764,9 @@ export default function MyTripsPage() {
                   trip={trip}
                   role="driver"
                   onRate={(t) => handleRate(t, "driver")}
-                  onCancel={handleCancelTrip}
+                  onCancel={handleCancel}
+                  onReview={handleReviewRequest}
+                  reviewingRequestId={reviewingRequestId}
                 />
               ))
             )}
@@ -490,15 +786,16 @@ export default function MyTripsPage() {
                   trip={trip}
                   role="rider"
                   onRate={(t) => handleRate(t, "rider")}
-                  onCancel={handleCancelTrip}
+                  onCancel={handleCancel}
+                  onEditRequest={handleOpenEditRequest}
                 />
               ))
             )}
           </TabsContent>
         </Tabs>
 
-        {cancellingTripId && (
-          <p className="mt-3 text-xs text-muted-foreground">Cancelling trip...</p>
+        {processingTripId && (
+          <p className="mt-3 text-xs text-muted-foreground">Processing request...</p>
         )}
       </div>
 
@@ -508,6 +805,56 @@ export default function MyTripsPage() {
         trip={selectedTrip}
         ratingFor={selectedRole === "driver" ? "rider" : "driver"}
       />
+
+      <Dialog open={!!editingTrip} onOpenChange={(open) => !open && setEditingTrip(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Ride Request</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="edit-seats">Requested seats</Label>
+              <input
+                id="edit-seats"
+                type="number"
+                min={1}
+                value={editSeats}
+                onChange={(e) => setEditSeats(Math.max(1, Number(e.target.value) || 1))}
+                className="w-full rounded-md border px-3 py-2 text-sm"
+              />
+              <p className="text-xs text-muted-foreground">
+                Seats left right now: {editingTrip?.seatsAvailable ?? "—"}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="space-y-0.5">
+                <Label htmlFor="edit-luggage">Needs luggage/storage space</Label>
+              </div>
+              <Switch id="edit-luggage" checked={editNeedsLuggage} onCheckedChange={setEditNeedsLuggage} />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="edit-message">Message (optional)</Label>
+              <textarea
+                id="edit-message"
+                value={editMessage}
+                onChange={(e) => setEditMessage(e.target.value)}
+                className="w-full rounded-md border px-3 py-2 text-sm"
+                rows={3}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditingTrip(null)} disabled={isEditingRequest}>
+              Cancel
+            </Button>
+            <Button onClick={handleSaveEditRequest} disabled={isEditingRequest}>
+              {isEditingRequest ? "Saving..." : "Save Changes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
