@@ -1,6 +1,16 @@
 // app/api/trips/match/route.ts
 import { NextResponse } from "next/server";
 import { createSupabaseServerClientWithToken } from "@/lib/supabase/server";
+import {
+  matchRiderToDrivers,
+  estimateDetourKm,
+  type Gender,
+  type PreferenceLevel,
+  type TimeWindow,
+  type TripOffer,
+  type TripRequest,
+  type UserProfile,
+} from "@/lib/matching";
 
 /**
  * Combined route module:
@@ -14,33 +24,6 @@ function getBearerToken(req: Request) {
   const [type, token] = auth.split(" ");
   if (type !== "Bearer" || !token) return null;
   return token;
-}
-
-function normalize(s: string) {
-  return s.trim().toLowerCase().replace(/\s+/g, " ");
-}
-
-function tokenize(s: string) {
-  return normalize(s)
-    .split(" ")
-    .filter(Boolean)
-    .filter((w) => w.length > 1);
-}
-
-function jaccard(a: string[], b: string[]) {
-  const A = new Set(a);
-  const B = new Set(b);
-  const inter = [...A].filter((x) => B.has(x)).length;
-  const uni = new Set([...A, ...B]).size;
-  return uni === 0 ? 0 : inter / uni;
-}
-
-function minutesDiff(a?: string | null, b?: string | null) {
-  if (!a || !b) return null;
-  const da = new Date(a).getTime();
-  const db = new Date(b).getTime();
-  if (Number.isNaN(da) || Number.isNaN(db)) return null;
-  return Math.abs(da - db) / (1000 * 60);
 }
 
 function clamp01(x: number) {
@@ -105,6 +88,16 @@ type RidePreferences = {
   mobilityAidSpace: boolean;
   verifiedOnly: boolean;
   sameGenderPreference: boolean;
+  quietRide: PreferenceLevel;
+  conversation: PreferenceLevel;
+  music: PreferenceLevel;
+  sameProgram: "prefer" | "neutral";
+  requireDriverGender: Exclude<Gender, "prefer_not"> | null;
+  requireAccessibility: boolean;
+  requirePetsAllowed: boolean;
+  genderOnly: Exclude<Gender, "prefer_not"> | null;
+  program: string;
+  gender: Gender;
 };
 
 const defaultRidePreferences: RidePreferences = {
@@ -124,6 +117,16 @@ const defaultRidePreferences: RidePreferences = {
   mobilityAidSpace: false,
   verifiedOnly: true,
   sameGenderPreference: false,
+  quietRide: "neutral",
+  conversation: "neutral",
+  music: "neutral",
+  sameProgram: "neutral",
+  requireDriverGender: null,
+  requireAccessibility: false,
+  requirePetsAllowed: false,
+  genderOnly: null,
+  program: "",
+  gender: "prefer_not",
 };
 
 type PublicTrip = {
@@ -183,6 +186,16 @@ function parseRidePreferences(value: unknown): RidePreferences | null {
     typeof v === "boolean" ? v : fallback;
   const stringArray = (v: unknown, fallback: string[]) =>
     Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "") : fallback;
+  const enumPref = (v: unknown, fallback: PreferenceLevel) =>
+    v === "prefer" || v === "neutral" || v === "avoid" ? v : fallback;
+  const enumProgramPref = (v: unknown, fallback: "prefer" | "neutral") =>
+    v === "prefer" || v === "neutral" ? v : fallback;
+  const enumGender = (v: unknown, fallback: Gender) =>
+    v === "female" || v === "male" || v === "nonbinary" || v === "prefer_not" ? v : fallback;
+  const enumRequiredGender = (v: unknown, fallback: Exclude<Gender, "prefer_not"> | null) =>
+    v === "female" || v === "male" || v === "nonbinary" ? v : fallback;
+  const stringValue = (v: unknown, fallback: string) =>
+    typeof v === "string" ? v : fallback;
 
   const luggageRaw = value.luggageSpace;
   const luggageSpace =
@@ -213,6 +226,47 @@ function parseRidePreferences(value: unknown): RidePreferences | null {
     mobilityAidSpace: bool(value.mobilityAidSpace, defaultRidePreferences.mobilityAidSpace),
     verifiedOnly: bool(value.verifiedOnly, defaultRidePreferences.verifiedOnly),
     sameGenderPreference: bool(value.sameGenderPreference, defaultRidePreferences.sameGenderPreference),
+    quietRide: enumPref(value.quietRide, defaultRidePreferences.quietRide),
+    conversation: enumPref(value.conversation, defaultRidePreferences.conversation),
+    music: enumPref(value.music, defaultRidePreferences.music),
+    sameProgram: enumProgramPref(value.sameProgram, defaultRidePreferences.sameProgram),
+    requireDriverGender: enumRequiredGender(value.requireDriverGender, defaultRidePreferences.requireDriverGender),
+    requireAccessibility: bool(value.requireAccessibility, defaultRidePreferences.requireAccessibility),
+    requirePetsAllowed: bool(value.requirePetsAllowed, defaultRidePreferences.requirePetsAllowed),
+    genderOnly: enumRequiredGender(value.genderOnly, defaultRidePreferences.genderOnly),
+    program: stringValue(value.program, defaultRidePreferences.program),
+    gender: enumGender(value.gender, defaultRidePreferences.gender),
+  };
+}
+
+function toSoftLevelFromNoise(noiseLevel: number): PreferenceLevel {
+  if (noiseLevel <= 33) return "prefer";
+  if (noiseLevel >= 67) return "avoid";
+  return "neutral";
+}
+
+function toSoftLevelFromConversation(level: number): PreferenceLevel {
+  if (level <= 33) return "avoid";
+  if (level >= 67) return "prefer";
+  return "neutral";
+}
+
+function toSoftLevelFromMusic(musicOk: boolean): PreferenceLevel {
+  return musicOk ? "prefer" : "avoid";
+}
+
+function buildTimeWindow(centerIso: string | null | undefined, flexMin: number): TimeWindow {
+  const center = centerIso ? new Date(centerIso).getTime() : NaN;
+  if (!Number.isFinite(center)) {
+    return {
+      earliest: "1970-01-01T00:00:00.000Z",
+      latest: "9999-12-31T23:59:59.000Z",
+    };
+  }
+  const delta = Math.max(0, flexMin) * 60 * 1000;
+  return {
+    earliest: new Date(center - delta).toISOString(),
+    latest: new Date(center + delta).toISOString(),
   };
 }
 
@@ -505,132 +559,204 @@ export async function POST(req: Request) {
     }
   }
 
-  const queryFromN = normalize(from);
-  const queryToN = normalize(to);
-  const queryFromTokens = tokenize(from);
-  const queryToTokens = tokenize(to);
+  const riderMeta = isRecord(userData.user.user_metadata) ? userData.user.user_metadata : {};
+  const riderGenderFromMeta =
+    riderMeta.gender === "female" || riderMeta.gender === "male" || riderMeta.gender === "nonbinary"
+      ? riderMeta.gender
+      : effectiveRiderPreferences.gender;
+  const riderProgramFromMeta =
+    typeof riderMeta.program === "string" && riderMeta.program.trim() !== ""
+      ? riderMeta.program
+      : effectiveRiderPreferences.program || undefined;
+  const riderProfile: UserProfile = {
+    userId: userData.user.id,
+    role: "rider",
+    gender: riderGenderFromMeta,
+    program: riderProgramFromMeta,
+    verification: { yorkEmailVerified: Boolean(userData.user.email_confirmed_at) },
+    rating: 4.5,
+    flags: { reportedCount: 0 },
+  };
 
-  const scored = candidateTrips.map((t: PublicTrip) => {
-    if (cancelledTripIds.has(t.id)) return null;
-    if (typeof t.user_id === "string" && t.user_id === userData.user.id) return null;
-    const prefSummary = preferenceCompatibilitySummary(t.driver_preferences, effectiveRiderPreferences);
-    const seatsTotal = Math.max(1, Number(t.seats ?? 1));
-    const seatsTaken = acceptedSeatMap.get(t.id) ?? 0;
+  const requestWindow = buildTimeWindow(departureTime, effectiveRiderPreferences.timeFlexibilityMin);
+  const riderRequest: TripRequest = {
+    requestId: `req-${userData.user.id}`,
+    riderId: userData.user.id,
+    startGeo: riderStart ?? { lat: 43.7735, lng: -79.5019 },
+    endGeo: riderEnd ?? { lat: 43.7735, lng: -79.5019 },
+    arrivalTimeWindow: requestWindow,
+    hardConstraints: {
+      requireDriverGender:
+        effectiveRiderPreferences.requireDriverGender ??
+        (effectiveRiderPreferences.sameGenderPreference && riderProfile.gender !== "prefer_not"
+          ? riderProfile.gender
+          : null),
+      petsAllowedOnly: effectiveRiderPreferences.requirePetsAllowed
+        ? true
+        : (effectiveRiderPreferences.petsOk ? undefined : false),
+      requireAccessibility:
+        effectiveRiderPreferences.requireAccessibility ||
+        effectiveRiderPreferences.wheelchairAccessible ||
+        effectiveRiderPreferences.mobilityAidSpace,
+    },
+    softPrefs: {
+      quietRide: effectiveRiderPreferences.quietRide ?? toSoftLevelFromNoise(effectiveRiderPreferences.noiseLevelPreference),
+      conversation: effectiveRiderPreferences.conversation ?? toSoftLevelFromConversation(effectiveRiderPreferences.conversationLevel),
+      music: effectiveRiderPreferences.music ?? toSoftLevelFromMusic(effectiveRiderPreferences.musicOk),
+      sameProgram: effectiveRiderPreferences.sameProgram,
+    },
+  };
+
+  const offers: TripOffer[] = [];
+  const driverProfiles: Record<string, UserProfile> = {};
+  const tripByOfferId = new Map<string, PublicTrip>();
+  const seatByOfferId = new Map<string, { seatsTotal: number; seatsLeft: number }>();
+
+  for (const trip of candidateTrips) {
+    if (cancelledTripIds.has(trip.id)) continue;
+    if (typeof trip.user_id === "string" && trip.user_id === userData.user.id) continue;
+    if (
+      typeof trip.start_lat !== "number" ||
+      typeof trip.start_lng !== "number" ||
+      typeof trip.end_lat !== "number" ||
+      typeof trip.end_lng !== "number"
+    ) {
+      continue;
+    }
+
+    const driverPrefs = parseRidePreferences(trip.driver_preferences) ?? defaultRidePreferences;
+    const seatsTotal = Math.max(1, Number(trip.seats ?? 1));
+    const seatsTaken = acceptedSeatMap.get(trip.id) ?? 0;
     const seatsLeft = Math.max(0, seatsTotal - seatsTaken);
+    const driverId = typeof trip.user_id === "string" ? trip.user_id : `driver-${trip.id}`;
+    const inferredDriverGender =
+      driverPrefs.gender === "female" || driverPrefs.gender === "male" || driverPrefs.gender === "nonbinary"
+        ? driverPrefs.gender
+        : "prefer_not";
+    const driverProgram = driverPrefs.program?.trim() ? driverPrefs.program : undefined;
+    const maxDetourKm =
+      driverPrefs.maxDetourKm > 0
+        ? driverPrefs.maxDetourKm
+        : typeof trip.max_gap_m === "number" && trip.max_gap_m > 0
+          ? Math.max(1, Math.round((trip.max_gap_m / 1000) * 10) / 10)
+          : 5;
 
-    const candFromN = normalize(t.from_text);
-    const candToN = normalize(t.to_text);
+    const flex = Math.max(0, driverPrefs.timeFlexibilityMin);
+    const departureWindow = buildTimeWindow(trip.departure_time, flex);
 
-    const reasons: string[] = [];
-
-    // From/to similarity
-    const fromScore =
-      candFromN === queryFromN ? 1 : clamp01(0.6 * jaccard(queryFromTokens, tokenize(t.from_text)));
-    const toScore =
-      candToN === queryToN ? 1 : clamp01(0.6 * jaccard(queryToTokens, tokenize(t.to_text)));
-
-    if (candFromN === queryFromN) reasons.push("Same starting area");
-    if (candToN === queryToN) reasons.push("Same destination area");
-
-    // If there’s some overlap, mention it
-    if (!reasons.length && (fromScore > 0.2 || toScore > 0.2)) reasons.push("Similar route text");
-
-    // Time score (0..1), bonus if within 30–60 mins
-    let timeScore = 0;
-    const md = minutesDiff(departureTime, t.departure_time);
-    if (md !== null) {
-      if (md <= 15) timeScore = 1;
-      else if (md <= 30) timeScore = 0.85;
-      else if (md <= 60) timeScore = 0.65;
-      else if (md <= 120) timeScore = 0.35;
-      else timeScore = 0.1;
-
-      if (md <= 30) reasons.push("Similar departure time");
-      else if (md <= 60) reasons.push("Departure time somewhat close");
-    } else {
-      // no time info: neutral
-      timeScore = 0.4;
-    }
-
-    const driverRoute = lineStringFromGeoJson(t.route_geojson);
-    const overlap =
-      riderRoute && driverRoute ? overlapFraction(riderRoute, driverRoute, 250, 400) : 0;
-
-    if (overlap > 0.2) reasons.push("Route overlap");
-
-    let dStartM: number | undefined;
-    let dEndM: number | undefined;
-    if (
-      riderStart &&
-      riderEnd &&
-      typeof t.start_lat === "number" &&
-      typeof t.start_lng === "number" &&
-      typeof t.end_lat === "number" &&
-      typeof t.end_lng === "number"
-    ) {
-      dStartM = Math.round(haversineMeters(riderStart.lat, riderStart.lng, t.start_lat, t.start_lng));
-      dEndM = Math.round(haversineMeters(riderEnd.lat, riderEnd.lng, t.end_lat, t.end_lng));
-    }
-
-    if (
-      typeof t.max_gap_m === "number" &&
-      typeof dStartM === "number" &&
-      typeof dEndM === "number" &&
-      (dStartM > t.max_gap_m || dEndM > t.max_gap_m)
-    ) {
-      return null;
-    }
-
-    // Weighted total score
-    const score = clamp01(0.35 * fromScore + 0.35 * toScore + 0.1 * timeScore + 0.2 * overlap);
-
-    return {
-      candidateTripId: t.id,
-      score,
-      reasons,
-      overlap: Math.round(overlap * 1000) / 1000,
-      dStartM,
-      dEndM,
-      trip: {
-        id: t.id,
-        start_label: t.start_label ?? undefined,
-        end_label: t.end_label ?? undefined,
-        from_text: t.from_text,
-        to_text: t.to_text,
-        departure_time: t.departure_time,
-        seats: seatsTotal,
-        seats_left: seatsLeft,
-        notes: t.notes,
-        created_at: t.created_at,
-        driver_preferences: t.driver_preferences ?? undefined,
-        start_lat: t.start_lat ?? undefined,
-        start_lng: t.start_lng ?? undefined,
-        end_lat: t.end_lat ?? undefined,
-        end_lng: t.end_lng ?? undefined,
-        max_gap_m: t.max_gap_m ?? undefined,
-        route_geojson: t.route_geojson ?? undefined,
-        preference_match_count: prefSummary.matchCount,
-        preference_total: prefSummary.totalComparable,
-        preference_match_percent: prefSummary.matchPercent,
-        preference_mismatches: prefSummary.mismatchedKeys,
+    const offer: TripOffer = {
+      offerId: trip.id,
+      driverId,
+      startGeo: { lat: trip.start_lat, lng: trip.start_lng },
+      endGeo: { lat: trip.end_lat, lng: trip.end_lng },
+      departureTimeWindow: departureWindow,
+      seatsAvailable: seatsLeft,
+      maxDetourKm,
+      hardConstraints: {
+        genderOnly:
+          driverPrefs.genderOnly ??
+          (driverPrefs.sameGenderPreference && inferredDriverGender !== "prefer_not"
+            ? inferredDriverGender
+            : null),
+        petsAllowed: driverPrefs.petsOk,
+        accessibilitySupported: driverPrefs.wheelchairAccessible || driverPrefs.mobilityAidSpace,
+      },
+      softPrefs: {
+        quietRide: driverPrefs.quietRide ?? toSoftLevelFromNoise(driverPrefs.noiseLevelPreference),
+        conversation: driverPrefs.conversation ?? toSoftLevelFromConversation(driverPrefs.conversationLevel),
+        music: driverPrefs.music ?? toSoftLevelFromMusic(driverPrefs.musicOk),
+        sameProgram: driverPrefs.sameProgram,
       },
     };
-  });
 
-  // Sort best-first, drop very low scores
-  const matches = scored
-    .filter((m): m is NonNullable<typeof m> => m !== null)
-    .filter((m) => m.score >= 0.15)
-    // Ranking strategy: keep route score primary; use preference match as tie-breaker.
-    .sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      const bp = typeof b.trip.preference_match_percent === "number" ? b.trip.preference_match_percent : 0;
-      const ap = typeof a.trip.preference_match_percent === "number" ? a.trip.preference_match_percent : 0;
-      return bp - ap;
+    offers.push(offer);
+    tripByOfferId.set(trip.id, trip);
+    seatByOfferId.set(trip.id, { seatsTotal, seatsLeft });
+    driverProfiles[driverId] = {
+      userId: driverId,
+      role: "driver",
+      gender: inferredDriverGender,
+      program: driverProgram,
+      verification: { yorkEmailVerified: true },
+      rating: 4.5,
+      flags: { reportedCount: 0 },
+    };
+  }
+
+  const matchResult = matchRiderToDrivers(riderRequest, offers, riderProfile, driverProfiles);
+
+  const matches = matchResult.matches
+    .map((m) => {
+      const trip = tripByOfferId.get(m.offerId);
+      if (!trip) return null;
+      const prefSummary = preferenceCompatibilitySummary(trip.driver_preferences, effectiveRiderPreferences);
+      const seats = seatByOfferId.get(m.offerId);
+      const driverRoute = lineStringFromGeoJson(trip.route_geojson);
+      const overlap = riderRoute && driverRoute ? overlapFraction(riderRoute, driverRoute, 250, 400) : 0;
+      const dStartM =
+        riderStart && typeof trip.start_lat === "number" && typeof trip.start_lng === "number"
+          ? Math.round(haversineMeters(riderStart.lat, riderStart.lng, trip.start_lat, trip.start_lng))
+          : undefined;
+      const dEndM =
+        riderEnd && typeof trip.end_lat === "number" && typeof trip.end_lng === "number"
+          ? Math.round(haversineMeters(riderEnd.lat, riderEnd.lng, trip.end_lat, trip.end_lng))
+          : undefined;
+
+      return {
+        candidateTripId: trip.id,
+        score: m.score,
+        reasons: m.matchReasons,
+        relaxedSoftPrefsUsed: m.relaxedSoftPrefsUsed,
+        overlap: Math.round(overlap * 1000) / 1000,
+        dStartM,
+        dEndM,
+        detourKm:
+          riderStart && riderEnd
+            ? Math.round(
+                estimateDetourKm(
+                  { lat: trip.start_lat ?? riderStart.lat, lng: trip.start_lng ?? riderStart.lng },
+                  { lat: trip.end_lat ?? riderEnd.lat, lng: trip.end_lng ?? riderEnd.lng },
+                  riderStart,
+                  riderEnd
+                ) * 100
+              ) / 100
+            : undefined,
+        trip: {
+          id: trip.id,
+          start_label: trip.start_label ?? undefined,
+          end_label: trip.end_label ?? undefined,
+          from_text: trip.from_text,
+          to_text: trip.to_text,
+          departure_time: trip.departure_time,
+          seats: seats?.seatsTotal ?? Math.max(1, Number(trip.seats ?? 1)),
+          seats_left: seats?.seatsLeft ?? Math.max(0, Number(trip.seats ?? 1)),
+          notes: trip.notes,
+          created_at: trip.created_at,
+          driver_preferences: trip.driver_preferences ?? undefined,
+          start_lat: trip.start_lat ?? undefined,
+          start_lng: trip.start_lng ?? undefined,
+          end_lat: trip.end_lat ?? undefined,
+          end_lng: trip.end_lng ?? undefined,
+          max_gap_m: trip.max_gap_m ?? undefined,
+          route_geojson: trip.route_geojson ?? undefined,
+          preference_match_count: prefSummary.matchCount,
+          preference_total: prefSummary.totalComparable,
+          preference_match_percent: prefSummary.matchPercent,
+          preference_mismatches: prefSummary.mismatchedKeys,
+        },
+      };
     })
+    .filter((m): m is NonNullable<typeof m> => m !== null)
     .slice(0, limit);
 
-  return NextResponse.json({ ok: true, matches, applied_rider_preferences: effectiveRiderPreferences });
+  return NextResponse.json({
+    ok: true,
+    matches,
+    fail_reasons: matchResult.failReasons ?? [],
+    relaxed_soft_prefs_used: matchResult.relaxedSoftPrefsUsed,
+    no_match_suggestion: matchResult.suggestion ?? null,
+    applied_rider_preferences: effectiveRiderPreferences,
+  });
 }
 
 // =============================

@@ -251,3 +251,61 @@ npm run test:logic
 ```
 
 This validates seat decrement/increment and key request status transition guards.
+
+## Matching Algorithm (MVP)
+
+- Implemented in `src/lib/matching.ts`.
+- Two-tier preferences:
+  - Hard constraints: always enforced (time overlap, seats, gender constraints, pets/accessibility constraints, detour feasibility, York email verification).
+  - Soft preferences: scored only (`quietRide`, `conversation`, `music`, `sameProgram`).
+- Deterministic ranking:
+  1. Higher `score` first (0..100)
+  2. Lower `detourKm`
+  3. Earlier departure window
+- Fallback for low supply (never relax hard constraints):
+  - Level 0: logistics 60, soft 30, trust 10
+  - Level 1 (`< 3` candidates): logistics 75, soft 15, trust 10
+  - Level 2 (`<= 1` candidate): logistics 90, soft 0, trust 10
+
+### UX copy
+
+- Under preferences: `Selecting more preferences can reduce your match chances.`
+- No matches: `No matches found with your required settings. Try widening your time window or removing required constraints.`
+
+### Fixture data + output
+
+The module exports:
+
+- `fixtureProfiles` (1 rider + 3 drivers)
+- `fixtureRequest`
+- `fixtureOffers`
+- `fixtureOutput`
+
+Current `fixtureOutput`:
+
+```json
+{
+  "matches": [
+    {
+      "offerId": "o1",
+      "score": 97.25,
+      "detourKm": 0.13,
+      "matchReasons": [
+        "Low detour: 0.1 km (max allowed 6.0 km)",
+        "Time compatible: 8:10 AM-8:40 AM fits your 8:00 AM-9:00 AM window",
+        "Preference match: both prefer quiet ride",
+        "Same program bonus: both in Lassonde",
+        "To increase match chances, we prioritized route/time fit over comfort preferences."
+      ],
+      "relaxedSoftPrefsUsed": [
+        "softWeightReducedTo15",
+        "softWeightReducedTo0"
+      ]
+    }
+  ],
+  "relaxedSoftPrefsUsed": [
+    "softWeightReducedTo15",
+    "softWeightReducedTo0"
+  ]
+}
+```

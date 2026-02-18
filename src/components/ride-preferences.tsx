@@ -57,6 +57,17 @@ export interface RidePreferences {
   // Safety & trust
   verifiedOnly: boolean
   sameGenderPreference: boolean
+  // New MVP hard/soft preference model (kept alongside existing fields)
+  quietRide: "prefer" | "neutral" | "avoid"
+  conversation: "prefer" | "neutral" | "avoid"
+  music: "prefer" | "neutral" | "avoid"
+  sameProgram: "prefer" | "neutral"
+  requireDriverGender: "female" | "male" | "nonbinary" | null
+  requireAccessibility: boolean
+  requirePetsAllowed: boolean
+  genderOnly: "female" | "male" | "nonbinary" | null
+  gender: "female" | "male" | "nonbinary" | "prefer_not"
+  program: string
 }
 
 export const defaultPreferences: RidePreferences = {
@@ -76,6 +87,16 @@ export const defaultPreferences: RidePreferences = {
   mobilityAidSpace: false,
   verifiedOnly: true,
   sameGenderPreference: false,
+  quietRide: "neutral",
+  conversation: "neutral",
+  music: "neutral",
+  sameProgram: "neutral",
+  requireDriverGender: null,
+  requireAccessibility: false,
+  requirePetsAllowed: false,
+  genderOnly: null,
+  gender: "prefer_not",
+  program: "",
 }
 
 // --- Chip Toggle ---
@@ -239,6 +260,9 @@ export function RidePreferencesPanel({
                 ? "Set preferences for riders joining your trip"
                 : "Tell us what makes you comfortable"}
             </p>
+            <p className="text-xs text-amber-700 mt-1">
+              Selecting more preferences can reduce your match chances.
+            </p>
           </div>
         </div>
       </CardHeader>
@@ -396,6 +420,45 @@ export function RidePreferencesPanel({
           title="Communication Style"
           icon={<MessageCircle className="h-4 w-4" />}
         >
+          <div className="space-y-3">
+            <Label className="text-sm font-medium text-foreground">Quiet ride</Label>
+            <div className="flex flex-wrap gap-2">
+              {(["prefer", "neutral", "avoid"] as const).map((v) => (
+                <ChipToggle
+                  key={`quiet-${v}`}
+                  label={v.charAt(0).toUpperCase() + v.slice(1)}
+                  selected={preferences.quietRide === v}
+                  onToggle={() => update({ quietRide: v })}
+                />
+              ))}
+            </div>
+          </div>
+          <div className="space-y-3">
+            <Label className="text-sm font-medium text-foreground">Conversation</Label>
+            <div className="flex flex-wrap gap-2">
+              {(["prefer", "neutral", "avoid"] as const).map((v) => (
+                <ChipToggle
+                  key={`conversation-${v}`}
+                  label={v.charAt(0).toUpperCase() + v.slice(1)}
+                  selected={preferences.conversation === v}
+                  onToggle={() => update({ conversation: v })}
+                />
+              ))}
+            </div>
+          </div>
+          <div className="space-y-3">
+            <Label className="text-sm font-medium text-foreground">Music</Label>
+            <div className="flex flex-wrap gap-2">
+              {(["prefer", "neutral", "avoid"] as const).map((v) => (
+                <ChipToggle
+                  key={`music-${v}`}
+                  label={v.charAt(0).toUpperCase() + v.slice(1)}
+                  selected={preferences.music === v}
+                  onToggle={() => update({ music: v })}
+                />
+              ))}
+            </div>
+          </div>
           <SpectrumSlider
             label="Conversation level"
             leftLabel="Silent"
@@ -522,6 +585,66 @@ export function RidePreferencesPanel({
           title="Safety & Trust"
           icon={<ShieldCheck className="h-4 w-4" />}
         >
+          <div className="space-y-3">
+            <Label className="text-sm font-medium text-foreground">Your profile gender (optional)</Label>
+            <div className="flex flex-wrap gap-2">
+              {(["female", "male", "nonbinary", "prefer_not"] as const).map((g) => (
+                <ChipToggle
+                  key={`gender-${g}`}
+                  label={g === "prefer_not" ? "Prefer not" : g.charAt(0).toUpperCase() + g.slice(1)}
+                  selected={preferences.gender === g}
+                  onToggle={() => update({ gender: g })}
+                />
+              ))}
+            </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="program" className="text-sm font-medium text-foreground">
+              Program (optional)
+            </Label>
+            <input
+              id="program"
+              className="w-full rounded-md border px-3 py-2 text-sm"
+              placeholder="e.g., Lassonde"
+              value={preferences.program}
+              onChange={(e) => update({ program: e.target.value })}
+            />
+          </div>
+          <div className="space-y-3">
+            <Label className="text-sm font-medium text-foreground">
+              {mode === "driver" ? "Driver rule: gender-only" : "Rider requirement: driver gender"}
+            </Label>
+            <div className="flex flex-wrap gap-2">
+              {(mode === "driver"
+                ? ([null, "female", "male", "nonbinary"] as const)
+                : ([null, "female", "male", "nonbinary"] as const)
+              ).map((g) => (
+                <ChipToggle
+                  key={`gender-constraint-${String(g)}`}
+                  label={g === null ? "Any" : g.charAt(0).toUpperCase() + g.slice(1)}
+                  selected={mode === "driver" ? preferences.genderOnly === g : preferences.requireDriverGender === g}
+                  onToggle={() =>
+                    mode === "driver"
+                      ? update({ genderOnly: g })
+                      : update({ requireDriverGender: g })
+                  }
+                />
+              ))}
+            </div>
+          </div>
+          <div className="space-y-3">
+            <Label className="text-sm font-medium text-foreground">Same program preference</Label>
+            <div className="flex flex-wrap gap-2">
+              {(["neutral", "prefer"] as const).map((v) => (
+                <ChipToggle
+                  key={`same-program-${v}`}
+                  label={v === "prefer" ? "Prefer same" : "Neutral"}
+                  selected={preferences.sameProgram === v}
+                  onToggle={() => update({ sameProgram: v })}
+                />
+              ))}
+            </div>
+          </div>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-muted-foreground" />
@@ -550,6 +673,36 @@ export function RidePreferencesPanel({
               }
             />
           </div>
+          {mode === "rider" && (
+            <>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Accessibility className="h-4 w-4 text-muted-foreground" />
+                  <Label htmlFor="require-accessibility" className="text-sm cursor-pointer">
+                    Require accessibility support (hard)
+                  </Label>
+                </div>
+                <Switch
+                  id="require-accessibility"
+                  checked={preferences.requireAccessibility}
+                  onCheckedChange={(checked) => update({ requireAccessibility: checked })}
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Dog className="h-4 w-4 text-muted-foreground" />
+                  <Label htmlFor="require-pets-allowed" className="text-sm cursor-pointer">
+                    Require pets allowed (hard)
+                  </Label>
+                </div>
+                <Switch
+                  id="require-pets-allowed"
+                  checked={preferences.requirePetsAllowed}
+                  onCheckedChange={(checked) => update({ requirePetsAllowed: checked })}
+                />
+              </div>
+            </>
+          )}
         </PreferenceSection>
       </CardContent>
     </Card>

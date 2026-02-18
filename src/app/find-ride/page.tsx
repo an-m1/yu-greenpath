@@ -88,8 +88,8 @@ function haversineMeters(aLat: number, aLng: number, bLat: number, bLng: number)
 }
 
 function getMatchScoreColor(score: number) {
-  if (score >= 0.75) return "border-green-300 text-green-700 bg-green-50"
-  if (score >= 0.5) return "border-amber-300 text-amber-700 bg-amber-50"
+  if (score >= 75) return "border-green-300 text-green-700 bg-green-50"
+  if (score >= 50) return "border-amber-300 text-amber-700 bg-amber-50"
   return "border-zinc-300 text-zinc-600 bg-zinc-50"
 }
 
@@ -826,7 +826,7 @@ export default function FindRidePage() {
               <div className="space-y-2">
                 {visibleMatches.length === 0 && (
                   <div className="text-sm text-zinc-600">
-                    No matches within {maxKm} km. Try increasing the slider.
+                    No matches found with your required settings. Try widening your time window or removing required constraints.
                   </div>
                 )}
 
