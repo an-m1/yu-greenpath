@@ -30,6 +30,12 @@ function clamp01(x: number) {
   return Math.max(0, Math.min(1, x));
 }
 
+function getPreferenceMinPercent() {
+  const raw = Number(process.env.MATCH_MIN_PREFERENCE_PERCENT ?? "0");
+  if (!Number.isFinite(raw)) return 0;
+  return Math.max(0, Math.min(100, Math.round(raw)));
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -458,6 +464,7 @@ function computeScore(params: {
 // POST: text-based matching
 // =======================
 export async function POST(req: Request) {
+  const minPreferencePercent = getPreferenceMinPercent();
   const token = getBearerToken(req);
   if (!token) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
@@ -747,6 +754,10 @@ export async function POST(req: Request) {
       };
     })
     .filter((m): m is NonNullable<typeof m> => m !== null)
+    .filter((m) => {
+      const pct = m.trip.preference_match_percent;
+      return typeof pct === "number" ? pct >= minPreferencePercent : true;
+    })
     .slice(0, limit);
 
   return NextResponse.json({
@@ -756,6 +767,7 @@ export async function POST(req: Request) {
     relaxed_soft_prefs_used: matchResult.relaxedSoftPrefsUsed,
     no_match_suggestion: matchResult.suggestion ?? null,
     applied_rider_preferences: effectiveRiderPreferences,
+    applied_preference_min_percent: minPreferencePercent,
   });
 }
 
@@ -763,6 +775,7 @@ export async function POST(req: Request) {
 // GET: coordinate-based matching
 // =============================
 export async function GET(req: Request) {
+  const minPreferencePercent = getPreferenceMinPercent();
   const url = new URL(req.url);
 
   const start_lat = Number(url.searchParams.get("start_lat"));
@@ -834,6 +847,10 @@ export async function GET(req: Request) {
       if (typeof m.trip.max_gap_m !== "number") return true;
       return m.dStartM <= m.trip.max_gap_m && m.dEndM <= m.trip.max_gap_m;
     })
+    .filter((m) => {
+      const pct = m.trip.preference_match_percent;
+      return typeof pct === "number" ? pct >= minPreferencePercent : true;
+    })
     // Hard cut: only “reasonable” matches
     .filter((x) => x.dStartM <= 12000 && x.dEndM <= 12000)
     .sort((a, b) => {
@@ -844,5 +861,5 @@ export async function GET(req: Request) {
     })
     .slice(0, 30);
 
-  return NextResponse.json({ matches: ranked });
+  return NextResponse.json({ matches: ranked, applied_preference_min_percent: minPreferencePercent });
 }

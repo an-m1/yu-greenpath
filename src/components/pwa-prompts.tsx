@@ -76,7 +76,7 @@ export function PwaPrompts() {
   return (
     <>
       {installEvent && (
-        <div className="fixed bottom-4 left-1/2 z-50 w-[90%] max-w-md -translate-x-1/2 rounded-xl border border-border bg-background/95 p-4 shadow-lg backdrop-blur">
+        <div className="fixed bottom-4 left-1/2 z-[1300] w-[90%] max-w-md -translate-x-1/2 rounded-xl border border-border bg-background/95 p-4 shadow-lg backdrop-blur">
           <div className="flex items-center justify-between gap-3">
             <div className="text-sm">
               <div className="font-medium">Install URideYork</div>
@@ -88,7 +88,7 @@ export function PwaPrompts() {
       )}
 
       {showUpdate && (
-        <div className="fixed bottom-4 left-1/2 z-50 w-[90%] max-w-md -translate-x-1/2 rounded-xl border border-border bg-background/95 p-4 shadow-lg backdrop-blur">
+        <div className="fixed bottom-4 left-1/2 z-[1300] w-[90%] max-w-md -translate-x-1/2 rounded-xl border border-border bg-background/95 p-4 shadow-lg backdrop-blur">
           <div className="flex items-center justify-between gap-3">
             <div className="text-sm">
               <div className="font-medium">Update available</div>

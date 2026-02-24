@@ -123,3 +123,17 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* Keep map panes below fixed app chrome, dialogs, and prompts. */
+.leaflet-container {
+  z-index: 0;
+}
+
+.leaflet-pane {
+  z-index: 10;
+}
+
+.leaflet-top,
+.leaflet-bottom {
+  z-index: 20;
+}

@@ -970,7 +970,7 @@ export default function PostTripPage() {
                 </div>
 
                 {/* Map */}
-                <div className="rounded-lg overflow-hidden border">
+                <div className="relative z-0 rounded-lg overflow-hidden border">
                   <OSMMap
                     center={center}
                     start={start ?? undefined}

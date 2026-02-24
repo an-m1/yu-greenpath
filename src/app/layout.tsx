@@ -56,7 +56,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={`${inter.className} antialiased`} suppressHydrationWarning>
-        <header className="fixed top-0 left-0 right-0 z-50 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 border-b border-border">
+        <header className="fixed top-0 left-0 right-0 z-[1200] bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 border-b border-border">
           <NavigationClient />
         </header>
         <main className="min-h-screen pt-16 pb-20 md:pb-0">

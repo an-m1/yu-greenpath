@@ -32,6 +32,7 @@ export function OSMMap({
       center={center}
       zoom={12}
       scrollWheelZoom
+      className="relative z-0"
       style={{ height: 420, width: "100%", borderRadius: 16 }}
     >
       <TileLayer

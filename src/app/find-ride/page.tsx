@@ -156,6 +156,7 @@ export default function FindRidePage() {
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null)
   const [showPreferences, setShowPreferences] = useState(false)
+  const [preferenceMinPercent, setPreferenceMinPercent] = useState(0)
   const [riderPreferences, setRiderPreferences] = useState(defaultPreferences)
 
   const [loading, setLoading] = useState(false)
@@ -178,6 +179,7 @@ export default function FindRidePage() {
   const endInputRef = useRef<HTMLInputElement | null>(null)
   const [startDropdownRect, setStartDropdownRect] = useState<DOMRect | null>(null)
   const [endDropdownRect, setEndDropdownRect] = useState<DOMRect | null>(null)
+  const preferencesPanelRef = useRef<HTMLDivElement | null>(null)
 
   const defaultBias = useMemo(() => ({ lat: 43.7735, lng: -79.5019 }), [])
   const [lastStartBias, setLastStartBias] = useState<LatLng | null>(null)
@@ -502,6 +504,11 @@ export default function FindRidePage() {
 
       const json = await res.json()
       if (!res.ok || !json?.ok) throw new Error(json?.error || "Match search failed")
+      setPreferenceMinPercent(
+        typeof json?.applied_preference_min_percent === "number"
+          ? Math.max(0, Math.min(100, Math.round(json.applied_preference_min_percent)))
+          : 0
+      )
 
       const withRating: Match[] = (json.matches ?? []).map((m: Match) => ({
         ...m,
@@ -547,6 +554,13 @@ export default function FindRidePage() {
   const handleRequestRide = (match: Match) => {
     setSelectedMatch(match)
     setIsModalOpen(true)
+  }
+
+  const handleOpenFilters = () => {
+    setShowPreferences(true)
+    window.requestAnimationFrame(() => {
+      preferencesPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+    })
   }
 
   return (
@@ -803,7 +817,7 @@ export default function FindRidePage() {
         <>
           <Card>
           <CardContent className="p-4 space-y-4">
-            <div className="h-[380px] w-full overflow-hidden rounded-xl border">
+            <div className="relative z-0 h-[380px] w-full overflow-hidden rounded-xl border">
               <MapUI
                 riderStart={start!}
                 riderEnd={end!}
@@ -901,7 +915,7 @@ export default function FindRidePage() {
 
         {/* Preferences Panel */}
         {showPreferences && (
-          <div className="mb-8 animate-in slide-in-from-top-2 fade-in duration-300">
+          <div ref={preferencesPanelRef} className="mb-8 animate-in slide-in-from-top-2 fade-in duration-300">
             <RidePreferencesPanel
               mode="rider"
               preferences={riderPreferences}
@@ -913,15 +927,20 @@ export default function FindRidePage() {
         {/* Results */}
         <div className="space-y-4">
           {hasSearched && (
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">
-                {filteredMatches.length} ride{filteredMatches.length !== 1 ? "s" : ""} found
+            <>
+              <div className="flex items-center justify-between">
+                <p className="text-sm text-muted-foreground">
+                  {filteredMatches.length} ride{filteredMatches.length !== 1 ? "s" : ""} found
+                </p>
+                <Button variant="outline" size="sm" onClick={handleOpenFilters}>
+                  <Filter className="h-4 w-4 mr-2" />
+                  {showPreferences ? "Filters Open" : "Filters"}
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Preference minimum threshold: {preferenceMinPercent}%
               </p>
-              <Button variant="outline" size="sm">
-                <Filter className="h-4 w-4 mr-2" />
-                Filters
-              </Button>
-            </div>
+            </>
           )}
 
           {hasSearched && filteredMatches.length === 0 && (
