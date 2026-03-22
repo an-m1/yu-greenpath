@@ -1,7 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
+import type { AuthChangeEvent, Session } from "@supabase/supabase-js"
 import {
   MapPin,
   Navigation,
@@ -15,9 +16,12 @@ import {
   Bell,
 } from "lucide-react"
 import { authedFetch } from "@/lib/authedFetch"
+import { safeGetBrowserSession } from "@/lib/browser-session"
+import { createSupabaseBrowserClient } from "@/lib/supabase/client"
+import { useTripRequestsRealtime } from "@/hooks/use-trip-requests-realtime"
 
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
@@ -58,6 +62,10 @@ interface RiderRequest {
   needsLuggage: boolean
   requestedAt?: string
   message?: string | null
+  rank?: number
+  rankScore?: number
+  rankReasons?: string[]
+  rankSummary?: string
 }
 
 interface Trip {
@@ -75,6 +83,9 @@ interface Trip {
   seatsRequested?: number
   seatsTotal?: number
   riders?: RiderRequest[]
+  recurringTemplateId?: string
+  recurrenceInstanceDate?: string
+  autoAccept?: boolean
 
   driverName?: string
   requestId?: string
@@ -223,7 +234,7 @@ function mapApiTripToUiTrip(t: unknown): Trip {
           if (!isRecord(rider)) return null
           const requestId = getString(rider.request_id)
           if (!requestId) return null
-          return {
+          const parsed: RiderRequest = {
             requestId,
             riderUserId: getString(rider.rider_user_id),
             name: getString(rider.name) ?? "Rider",
@@ -232,7 +243,14 @@ function mapApiTripToUiTrip(t: unknown): Trip {
             needsLuggage: Boolean(rider.needs_luggage),
             requestedAt: getString(rider.requested_at),
             message: getString(rider.message) ?? null,
+            rank: getNumber(rider.rank),
+            rankScore: getNumber(rider.rank_score),
+            rankReasons: Array.isArray(rider.rank_reasons)
+              ? rider.rank_reasons.filter((x): x is string => typeof x === "string")
+              : undefined,
+            rankSummary: getString(rider.rank_summary),
           }
+          return parsed
         })
         .filter((rider): rider is RiderRequest => rider !== null)
     : undefined
@@ -258,6 +276,9 @@ function mapApiTripToUiTrip(t: unknown): Trip {
     seatsRequested: getNumber(trip.seatsRequested ?? trip.seats_requested ?? trip.requested_seats),
     seatsTotal: getNumber(trip.seats_total),
     riders,
+    recurringTemplateId: getString(trip.recurring_template_id),
+    recurrenceInstanceDate: getString(trip.recurrence_instance_date),
+    autoAccept: typeof trip.auto_accept === "boolean" ? trip.auto_accept : undefined,
     driverName: getString(trip.driverName) ?? getString(trip.driver_name),
     requestId: getString(trip.request_id),
     needsLuggage: typeof trip.needs_luggage === "boolean" ? trip.needs_luggage : undefined,
@@ -321,6 +342,12 @@ function TripCard({
           </div>
 
           <div className="flex items-center gap-2">
+            {role === "driver" && trip.autoAccept && (
+              <Badge variant="secondary">Auto-accept on</Badge>
+            )}
+            {role === "driver" && trip.recurringTemplateId && (
+              <Badge variant="outline">Recurring trip</Badge>
+            )}
             {getStatusBadge(trip.status)}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -392,6 +419,12 @@ function TripCard({
                 Driver: <span className="font-medium text-foreground">{trip.driverName}</span>
               </div>
             )}
+
+            {role === "driver" && trip.recurrenceInstanceDate && (
+              <div className="text-sm text-muted-foreground">
+                Series date: <span className="font-medium text-foreground">{trip.recurrenceInstanceDate}</span>
+              </div>
+            )}
           </div>
 
           {role === "rider" && trip.seatsRequested !== undefined && (
@@ -420,12 +453,25 @@ function TripCard({
                         <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center">
                           <span className="text-sm font-medium text-primary">{rider.name.charAt(0)}</span>
                         </div>
-                        <div>
+                        <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium text-foreground">{rider.name}</p>
                           <p className="text-xs text-muted-foreground">
-                            {rider.status} • {rider.requestedSeats} seat{rider.requestedSeats !== 1 ? "s" : ""}
+                            #{rider.rank ?? "–"} • {rider.status} • {rider.requestedSeats} seat{rider.requestedSeats !== 1 ? "s" : ""}
                             {rider.needsLuggage ? " • luggage" : ""}
+                            {typeof rider.rankScore === "number" ? ` • score ${rider.rankScore}` : ""}
                           </p>
+                          {rider.rankSummary && (
+                            <p className="mt-1 text-xs text-muted-foreground">{rider.rankSummary}</p>
+                          )}
+                          {rider.rankReasons && rider.rankReasons.length > 0 && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {rider.rankReasons.slice(0, 4).map((reason, i) => (
+                                <Badge key={`${rider.requestId}-r-${i}`} variant="secondary" className="text-[10px] font-normal">
+                                  {reason}
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -513,10 +559,36 @@ export default function MyTripsPage() {
   const [editNeedsLuggage, setEditNeedsLuggage] = useState(false)
   const [editMessage, setEditMessage] = useState("")
   const [isEditingRequest, setIsEditingRequest] = useState(false)
+  const [tripTemplates, setTripTemplates] = useState<
+    Array<{ id: string; label?: string; days_of_week?: number[]; active?: boolean }>
+  >([])
+  const [templatesLoading, setTemplatesLoading] = useState(false)
+  const [expandingTemplateId, setExpandingTemplateId] = useState<string | null>(null)
 
-  const loadTrips = useCallback(async () => {
+  const loadTripTemplates = useCallback(async () => {
+    setTemplatesLoading(true)
     try {
-      setLoading(true)
+      const res = await authedFetch("/api/trip-templates")
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean
+        templates?: Array<{ id: string; label?: string; days_of_week?: number[]; active?: boolean }>
+      }
+      if (res.ok && data?.ok && Array.isArray(data.templates)) {
+        setTripTemplates(data.templates)
+      }
+    } catch {
+      // ignore
+    } finally {
+      setTemplatesLoading(false)
+    }
+  }, [])
+
+  const loadTrips = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = Boolean(opts?.silent)
+    try {
+      if (!silent) {
+        setLoading(true)
+      }
       setErr(null)
 
       const res = await authedFetch("/api/trips")
@@ -544,13 +616,69 @@ export default function MyTripsPage() {
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : "Error")
     } finally {
-      setLoading(false)
+      if (!silent) {
+        setLoading(false)
+      }
     }
   }, [])
 
   useEffect(() => {
     void loadTrips()
   }, [loadTrips])
+
+  useEffect(() => {
+    void loadTripTemplates()
+  }, [loadTripTemplates])
+
+  const handleExpandTemplate = async (templateId: string) => {
+    try {
+      setErr(null)
+      setExpandingTemplateId(templateId)
+      const res = await authedFetch("/api/trip-templates/expand", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ template_id: templateId, days_forward: 30 }),
+      })
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; count?: number }
+      if (!res.ok || !data?.ok) throw new Error(data?.error || "Expand failed")
+      await loadTrips()
+      await loadTripTemplates()
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "Expand failed")
+    } finally {
+      setExpandingTemplateId(null)
+    }
+  }
+
+  const [realtimeUserId, setRealtimeUserId] = useState<string | null>(null)
+  const silentRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    const supabase = createSupabaseBrowserClient()
+    void safeGetBrowserSession(supabase, { silent: true }).then((session) => {
+      setRealtimeUserId(session?.user?.id ?? null)
+    })
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event: AuthChangeEvent, session: Session | null) => {
+      setRealtimeUserId(session?.user?.id ?? null)
+    })
+    return () => subscription.unsubscribe()
+  }, [])
+
+  const scheduleSilentTripsRefresh = useCallback(() => {
+    if (silentRefreshTimer.current) clearTimeout(silentRefreshTimer.current)
+    silentRefreshTimer.current = setTimeout(() => {
+      void loadTrips({ silent: true })
+    }, 400)
+  }, [loadTrips])
+
+  const { status: tripRequestRealtimeStatus } = useTripRequestsRealtime(
+    realtimeUserId,
+    () => {
+      scheduleSilentTripsRefresh()
+    }
+  )
 
   const pendingRequests = useMemo(() => {
     const items: Array<{ trip: Trip; rider: RiderRequest }> = []
@@ -671,8 +799,26 @@ export default function MyTripsPage() {
       <div className="max-w-3xl mx-auto">
         <div className="mb-8 flex items-start justify-between gap-3">
           <div>
-            <h1 className="text-3xl font-bold text-foreground mb-2">My Trips</h1>
-            <p className="text-muted-foreground">Manage your posted trips and ride requests</p>
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <h1 className="text-3xl font-bold text-foreground">My Trips</h1>
+              {tripRequestRealtimeStatus === "subscribed" && (
+                <Badge
+                  variant="outline"
+                  className="text-xs font-normal bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800"
+                >
+                  Live updates
+                </Badge>
+              )}
+              {tripRequestRealtimeStatus === "connecting" && (
+                <span className="text-xs text-muted-foreground">Connecting…</span>
+              )}
+            </div>
+            <p className="text-muted-foreground">
+              Manage your posted trips and ride requests
+              {tripRequestRealtimeStatus === "subscribed"
+                ? " — requests refresh automatically when something changes."
+                : ""}
+            </p>
             {err && <p className="mt-3 text-sm text-destructive">{err}</p>}
           </div>
 
@@ -751,6 +897,53 @@ export default function MyTripsPage() {
           </TabsList>
 
           <TabsContent value="driver" className="space-y-4">
+            <Card className="border-dashed">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Recurring series</CardTitle>
+                <CardDescription>
+                  Templates expand into scheduled trips. Use “Expand 30d” to fill the next month from a saved
+                  pattern.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {templatesLoading ? (
+                  <p className="text-sm text-muted-foreground">Loading templates…</p>
+                ) : tripTemplates.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No templates yet. When you post a trip, you can save a recurring series from the Post Trip page.
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {tripTemplates.map((t) => (
+                      <li
+                        key={t.id}
+                        className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div>
+                          <div className="text-sm font-medium text-foreground">{t.label ?? "Untitled"}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {Array.isArray(t.days_of_week) && t.days_of_week.length > 0
+                              ? `Days: ${t.days_of_week.join(", ")}`
+                              : "No weekdays set"}
+                            {t.active === false ? " • inactive" : ""}
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={expandingTemplateId === t.id}
+                          onClick={() => void handleExpandTemplate(t.id)}
+                        >
+                          {expandingTemplateId === t.id ? "Expanding…" : "Expand 30 days"}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+
             {loading ? (
               <Card>
                 <CardContent className="py-10 text-sm text-muted-foreground">Loading trips…</CardContent>

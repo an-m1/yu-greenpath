@@ -2,18 +2,20 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { Home, Search, PlusCircle, Calendar, User, Menu } from "lucide-react"
+import { Home, Search, PlusCircle, Calendar, User, Menu, X, Zap } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet"
+import { safeGetBrowserSession } from "@/lib/browser-session"
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient"
-import type { Session } from "@supabase/supabase-js"
+import type { AuthChangeEvent, Session } from "@supabase/supabase-js"
 
 const navItems = [
   { href: "/", label: "Home", icon: Home },
-  { href: "/find-ride", label: "Find a Ride", icon: Search },
-  { href: "/post-trip", label: "Post a Trip", icon: PlusCircle },
+  { href: "/live-ride", label: "Live", icon: Zap, isLive: true },
+  { href: "/find-ride", label: "Schedule", icon: Search },
+  { href: "/post-trip", label: "Post Trip", icon: PlusCircle },
   { href: "/my-trips", label: "My Trips", icon: Calendar },
   { href: "/profile", label: "Profile", icon: User },
 ]
@@ -26,13 +28,13 @@ export function Navigation() {
 
   useEffect(() => {
     const supabase = createSupabaseBrowserClient()
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session ?? null)
-      const r = data.session?.user?.user_metadata?.role
+    void safeGetBrowserSession(supabase, { silent: true }).then((session) => {
+      setSession(session)
+      const r = session?.user?.user_metadata?.role
       setRole(r === "rider" || r === "driver" || r === "both" ? r : null)
     })
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, newSession) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((_event: AuthChangeEvent, newSession: Session | null) => {
       setSession(newSession)
       const r = newSession?.user?.user_metadata?.role
       setRole(r === "rider" || r === "driver" || r === "both" ? r : null)
@@ -75,6 +77,7 @@ export function Navigation() {
             {visibleNavItems.map((item) => {
               const Icon = item.icon
               const isActive = pathname === item.href
+              const isLive = 'isLive' in item && item.isLive
               return (
                 <Link
                   key={item.href}
@@ -118,20 +121,27 @@ export function Navigation() {
                 {visibleNavItems.map((item) => {
                   const Icon = item.icon
                   const isActive = pathname === item.href
+                  const isLive = 'isLive' in item && item.isLive
                   return (
                     <Link
                       key={item.href}
                       href={item.href}
                       onClick={() => setOpen(false)}
                       className={cn(
-                        "flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-colors",
+                        "relative flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-colors",
                         isActive
                           ? "bg-primary text-primary-foreground"
                           : "text-muted-foreground hover:text-foreground hover:bg-muted"
                       )}
                     >
-                      <Icon className="h-5 w-5" />
+                        <Icon className={cn("h-4 w-4", isLive && "animate-pulse")} />
                       {item.label}
+                                        {isLive && !isActive && (
+                      <span className="absolute -top-1 -right-1 flex h-2 w-2">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-primary" />
+                      </span>
+                    )}
                     </Link>
                   )
                 })}
@@ -158,18 +168,28 @@ export function Navigation() {
           {visibleNavItems.map((item) => {
             const Icon = item.icon
             const isActive = pathname === item.href
+             const isLive = 'isLive' in item && item.isLive
             return (
               <Link
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-1 w-full h-full text-xs font-medium transition-colors",
+                  "relative flex flex-col items-center justify-center gap-1 w-full h-full text-xs font-medium transition-colors",
                   isActive
                     ? "text-primary"
-                    : "text-muted-foreground"
+                     : "text-muted-foreground",
+                      isLive && !isActive && "text-primary"
                 )}
               >
-                <Icon className={cn("h-5 w-5", isActive && "text-primary")} />
+                   <div className="relative">
+                  <Icon className={cn("h-5 w-5", (isActive || isLive) && "text-primary", isLive && "animate-pulse")} />
+                  {isLive && !isActive && (
+                    <span className="absolute -top-0.5 -right-0.5 flex h-1.5 w-1.5">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
+                      <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-primary" />
+                    </span>
+                  )}
+                </div>
                 <span className="truncate max-w-[60px]">{item.label}</span>
               </Link>
             )

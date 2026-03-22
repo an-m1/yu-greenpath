@@ -1,7 +1,9 @@
+import { processLock } from "@supabase/auth-js";
 import { createBrowserClient } from "@supabase/ssr";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+let browserClient: ReturnType<typeof createBrowserClient> | null = null;
 
 export function createSupabaseBrowserClient() {
   if (!supabaseUrl || !anonKey) {
@@ -11,7 +13,18 @@ export function createSupabaseBrowserClient() {
     throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY.");
   }
 
-  return createBrowserClient(supabaseUrl, anonKey);
+  if (!browserClient) {
+    browserClient = createBrowserClient(supabaseUrl, anonKey, {
+      auth: {
+        autoRefreshToken: false,
+        detectSessionInUrl: true,
+        persistSession: true,
+        lock: processLock,
+      },
+    });
+  }
+
+  return browserClient;
 }
 
 function isYorkEmail(email: string) {

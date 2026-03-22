@@ -30,9 +30,20 @@ interface RideRequestModalProps {
   isOpen: boolean
   onClose: () => void
   onSubmitted?: () => Promise<void> | void
+  riderPreferencesSnapshot?: unknown
+  riderStart?: { lat: number; lng: number } | null
+  riderEnd?: { lat: number; lng: number } | null
 }
 
-export function RideRequestModal({ match, isOpen, onClose, onSubmitted }: RideRequestModalProps) {
+export function RideRequestModal({
+  match,
+  isOpen,
+  onClose,
+  onSubmitted,
+  riderPreferencesSnapshot,
+  riderStart,
+  riderEnd,
+}: RideRequestModalProps) {
   const [message, setMessage] = useState("")
   const [passengerCount, setPassengerCount] = useState(1)
   const [needsStorage, setNeedsStorage] = useState(false)
@@ -61,6 +72,11 @@ export function RideRequestModal({ match, isOpen, onClose, onSubmitted }: RideRe
           needs_storage: needsStorage,
           needs_luggage: needsStorage,
           message: message.trim() || null,
+          rider_preferences_snapshot: riderPreferencesSnapshot ?? undefined,
+          rider_start_lat: riderStart?.lat,
+          rider_start_lng: riderStart?.lng,
+          rider_end_lat: riderEnd?.lat,
+          rider_end_lng: riderEnd?.lng,
         }),
       })
 

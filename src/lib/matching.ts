@@ -19,7 +19,7 @@ export interface UserProfile {
   role: UserRole;
   gender: Gender;
   program?: string;
-  verification: { yorkEmailVerified: boolean };
+  verification: { yorkEmailVerified: boolean; driverVerified?: boolean };
   rating?: number;
   flags?: { reportedCount: number };
 }
@@ -51,10 +51,14 @@ export interface TripRequest {
   startGeo: GeoPoint;
   endGeo: GeoPoint;
   arrivalTimeWindow: TimeWindow;
+  /** strict = never down-weight comfort when match pool is small; relaxed = allow density-friendly weighting */
+  matchStrictness?: "strict" | "relaxed";
   hardConstraints: {
     requireDriverGender?: Exclude<Gender, "prefer_not"> | null;
     petsAllowedOnly?: boolean;
     requireAccessibility?: boolean;
+    /** When true, driver must be marked verified in profile (driver license flow). */
+    requireVerifiedDriver?: boolean;
   };
   softPrefs: {
     quietRide: PreferenceLevel;
@@ -64,12 +68,19 @@ export interface TripRequest {
   };
 }
 
+export interface MatchExplanationBuckets {
+  logistics: number;
+  comfort: number;
+  trust: number;
+}
+
 export interface MatchCandidate {
   offerId: string;
   score: number;
   detourKm: number;
   matchReasons: string[];
   relaxedSoftPrefsUsed: string[];
+  explanation?: MatchExplanationBuckets;
 }
 
 export interface MatchFailure {
@@ -265,6 +276,11 @@ export function matchRiderToDrivers(
       continue;
     }
 
+    if (request.hardConstraints.requireVerifiedDriver && !driver.verification.driverVerified) {
+      addFailReason("Driver is not verified for driving");
+      continue;
+    }
+
     if (offer.seatsAvailable <= 0) {
       addFailReason("No seats left");
       continue;
@@ -327,6 +343,7 @@ export function matchRiderToDrivers(
       Boolean(request.hardConstraints.requireDriverGender),
       request.hardConstraints.petsAllowedOnly !== undefined,
       Boolean(request.hardConstraints.requireAccessibility),
+      Boolean(request.hardConstraints.requireVerifiedDriver),
     ].filter(Boolean).length;
 
     const suggestion =
@@ -342,20 +359,24 @@ export function matchRiderToDrivers(
     };
   }
 
-  let logisticsWeight = 60;
-  let softWeight = 30;
-  const trustWeight = 10;
+  /** 40 / 40 / 20 default: logistics / comfort / trust (percent of total score) */
+  let logisticsPct = 40;
+  let comfortPct = 40;
+  let trustPct = 20;
   const relaxedSoftPrefsUsed: string[] = [];
+  const strictMode = request.matchStrictness === "strict";
 
-  if (hardCandidates.length < MIN_CANDIDATES) {
-    logisticsWeight = 75;
-    softWeight = 15;
-    relaxedSoftPrefsUsed.push("softWeightReducedTo15");
+  if (!strictMode && hardCandidates.length < MIN_CANDIDATES) {
+    logisticsPct = 50;
+    comfortPct = 30;
+    trustPct = 20;
+    relaxedSoftPrefsUsed.push("comfortWeightReducedForDensity");
   }
-  if (hardCandidates.length <= 1) {
-    logisticsWeight = 90;
-    softWeight = 0;
-    relaxedSoftPrefsUsed.push("softWeightReducedTo0");
+  if (!strictMode && hardCandidates.length <= 1) {
+    logisticsPct = 55;
+    comfortPct = 25;
+    trustPct = 20;
+    relaxedSoftPrefsUsed.push("comfortWeightReducedFurther");
   }
 
   const offersById = new Map(offers.map((o) => [o.offerId, o]));
@@ -368,10 +389,7 @@ export function matchRiderToDrivers(
     const riderEndNearRoute = pointToSegmentDistanceKm(request.endGeo, offer.startGeo, offer.endGeo);
     const corridorNorm = clamp(1 - (riderStartNearRoute + riderEndNearRoute) / 6, 0, 1);
 
-    const logisticsScore =
-      30 * detourNorm +
-      20 * timeNorm +
-      10 * corridorNorm;
+    const logistics01 = clamp(0.5 * detourNorm + 0.3 * timeNorm + 0.2 * corridorNorm, 0, 1);
 
     const quietNorm = softPrefScore(request.softPrefs.quietRide, offer.softPrefs.quietRide);
     const convoNorm = softPrefScore(request.softPrefs.conversation, offer.softPrefs.conversation);
@@ -383,25 +401,31 @@ export function matchRiderToDrivers(
       offer.softPrefs.sameProgram
     );
 
-    const softBase = 8 * quietNorm + 8 * convoNorm + 8 * musicNorm + 6 * programNorm;
-    const softScaled = softWeight > 0 ? softBase * (softWeight / 30) : 0;
-    const trustScaled = trustWeight * trustScore(profile);
+    const comfort01 = clamp((quietNorm + convoNorm + musicNorm + programNorm) / 4, 0, 1);
+    const trust01 = trustScore(profile);
 
-    const score = Math.round((logisticsScore * (logisticsWeight / 60) + softScaled + trustScaled) * 100) / 100;
+    const logisticsPoints = logisticsPct * logistics01;
+    const comfortPoints = comfortPct * comfort01;
+    const trustPoints = trustPct * trust01;
+    const score = Math.round((logisticsPoints + comfortPoints + trustPoints) * 100) / 100;
 
     const matchReasons = [
-      `Low detour: ${detourKm.toFixed(1)} km (max allowed ${offer.maxDetourKm.toFixed(1)} km)`,
-      `Time compatible: ${formatWindow(offer.departureTimeWindow)} fits your ${formatWindow(request.arrivalTimeWindow)} window`,
+      `Route fit: ${detourKm.toFixed(1)} km detour (max ${offer.maxDetourKm.toFixed(1)} km) — logistics ${Math.round(logisticsPoints)} / ${logisticsPct}`,
+      `Time overlap with ${formatWindow(offer.departureTimeWindow)} vs your ${formatWindow(request.arrivalTimeWindow)} window`,
+      `Comfort alignment ~${Math.round(comfort01 * 100)}% — comfort ${Math.round(comfortPoints)} / ${comfortPct}`,
+      `Trust score ${Math.round(trustPoints)} / ${trustPct}`,
     ];
 
-    if (quietNorm >= 0.95) matchReasons.push("Preference match: both prefer quiet ride");
-    if (convoNorm >= 0.95) matchReasons.push("Preference match: both prefer conversation");
-    if (musicNorm >= 0.95) matchReasons.push("Preference match: both prefer music");
+    if (quietNorm >= 0.95) matchReasons.push("Strong quiet-ride match.");
+    if (convoNorm >= 0.95) matchReasons.push("Strong conversation-style match.");
+    if (musicNorm >= 0.95) matchReasons.push("Strong music preference match.");
     if (programNorm >= 1) {
-      matchReasons.push(`Same program bonus: both in ${profile.program}`);
+      matchReasons.push(`Same program: ${profile.program ?? ""}`);
     }
     if (relaxedSoftPrefsUsed.length > 0) {
-      matchReasons.push("To increase match chances, we prioritized route/time fit over comfort preferences.");
+      matchReasons.push(
+        "Match density mode: we weighted route and time a bit higher so you still see viable options."
+      );
     }
 
     return {
@@ -410,6 +434,11 @@ export function matchRiderToDrivers(
       detourKm: Math.round(detourKm * 100) / 100,
       matchReasons,
       relaxedSoftPrefsUsed: [...relaxedSoftPrefsUsed],
+      explanation: {
+        logistics: Math.round(logisticsPoints * 10) / 10,
+        comfort: Math.round(comfortPoints * 10) / 10,
+        trust: Math.round(trustPoints * 10) / 10,
+      },
     } as MatchCandidate;
   });
 

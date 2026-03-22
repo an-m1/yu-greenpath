@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { evaluateHardPreferenceCompatibility } from "@/lib/request-compatibility";
+import { mergeRidePreferences } from "@/lib/preferences-schema";
 import { createSupabaseServerClientWithToken } from "@/lib/supabase/server";
 
 type RequestStatus = "PENDING" | "ACCEPTED" | "REJECTED" | "CANCELLED" | "EXPIRED";
@@ -10,6 +12,11 @@ type CreateRideRequestBody = {
   needs_luggage?: boolean;
   needs_storage?: boolean;
   message?: string | null;
+  rider_preferences_snapshot?: unknown;
+  rider_start_lat?: number;
+  rider_start_lng?: number;
+  rider_end_lat?: number;
+  rider_end_lng?: number;
 };
 
 type UpdateRideRequestBody = {
@@ -29,6 +36,8 @@ type TripRow = {
   departure_time: string | null;
   start_label?: string | null;
   end_label?: string | null;
+  auto_accept?: boolean | null;
+  driver_preferences?: unknown;
 };
 
 type PublicTripRow = {
@@ -38,6 +47,8 @@ type PublicTripRow = {
   departure_time?: string | null;
   start_label?: string | null;
   end_label?: string | null;
+  auto_accept?: boolean | null;
+  driver_preferences?: unknown;
 };
 
 type TripRequestRow = {
@@ -152,7 +163,7 @@ async function getSeatInventory(
 
   const { data: privateTripData, error: privateTripErr } = await supabase
     .from("trips")
-    .select("id,user_id,seats,departure_time,start_label,end_label")
+    .select("id,user_id,seats,departure_time,start_label,end_label,auto_accept,driver_preferences")
     .eq("id", tripId)
     .maybeSingle();
 
@@ -161,7 +172,7 @@ async function getSeatInventory(
   if (!tripData) {
     const { data: publicTripData, error: publicTripErr } = await supabase
       .from("trips_public")
-      .select("id,user_id,seats,departure_time,start_label,end_label")
+      .select("id,user_id,seats,departure_time,start_label,end_label,auto_accept,driver_preferences")
       .eq("id", tripId)
       .maybeSingle();
 
@@ -187,6 +198,8 @@ async function getSeatInventory(
       departure_time: publicTrip.departure_time ?? null,
       start_label: publicTrip.start_label ?? null,
       end_label: publicTrip.end_label ?? null,
+      auto_accept: (publicTrip as { auto_accept?: boolean | null }).auto_accept ?? false,
+      driver_preferences: publicTrip.driver_preferences,
     };
   }
 
@@ -357,21 +370,60 @@ export async function POST(req: Request) {
   }
 
   const riderName = getDisplayName(auth.user);
+  let riderPreferencesSnapshot =
+    payload.rider_preferences_snapshot !== undefined
+      ? mergeRidePreferences(payload.rider_preferences_snapshot)
+      : null;
+  if (riderPreferencesSnapshot === null) {
+    const { data: riderProfile } = await auth.supabase
+      .from("profiles")
+      .select("rider_preferences")
+      .eq("id", auth.user.id)
+      .maybeSingle();
+    if (riderProfile) {
+      riderPreferencesSnapshot = mergeRidePreferences(
+        (riderProfile as { rider_preferences?: unknown }).rider_preferences ?? {}
+      );
+    }
+  }
 
-  const { data: created, error: createErr } = await auth.supabase
+  const insertRow: Record<string, unknown> = {
+    trip_id: tripId,
+    rider_user_id: auth.user.id,
+    driver_user_id: inventory.trip.user_id,
+    rider_name: riderName,
+    requested_seats: requestedSeats,
+    needs_luggage: needsLuggage,
+    message,
+    status: "PENDING",
+  };
+
+  if (riderPreferencesSnapshot !== null) {
+    insertRow.rider_preferences_snapshot = riderPreferencesSnapshot;
+  }
+  const gl = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  insertRow.rider_start_lat = gl(payload.rider_start_lat);
+  insertRow.rider_start_lng = gl(payload.rider_start_lng);
+  insertRow.rider_end_lat = gl(payload.rider_end_lat);
+  insertRow.rider_end_lng = gl(payload.rider_end_lng);
+
+  let { data: created, error: createErr } = await auth.supabase
     .from("trip_requests")
-    .insert({
-      trip_id: tripId,
-      rider_user_id: auth.user.id,
-      driver_user_id: inventory.trip.user_id,
-      rider_name: riderName,
-      requested_seats: requestedSeats,
-      needs_luggage: needsLuggage,
-      message,
-      status: "PENDING",
-    })
+    .insert(insertRow)
     .select("id,trip_id,rider_user_id,driver_user_id,requested_seats,needs_luggage,status,rider_name,driver_name,message,created_at")
     .single();
+
+  if (createErr?.code === "42703" || createErr?.message?.includes("rider_preferences_snapshot")) {
+    const { rider_preferences_snapshot: _a, rider_start_lat: _b, rider_start_lng: _c, rider_end_lat: _d, rider_end_lng: _e, ...rest } =
+      insertRow;
+    const retry = await auth.supabase
+      .from("trip_requests")
+      .insert(rest)
+      .select("id,trip_id,rider_user_id,driver_user_id,requested_seats,needs_luggage,status,rider_name,driver_name,message,created_at")
+      .single();
+    created = retry.data;
+    createErr = retry.error;
+  }
 
   if (createErr) {
     if (isMissingSchemaError(createErr)) {
@@ -382,8 +434,8 @@ export async function POST(req: Request) {
 
   try {
     await appendRequestEvent(auth.supabase, {
-      requestId: created.id,
-      tripId: created.trip_id,
+      requestId: created!.id,
+      tripId: created!.trip_id,
       actorUserId: auth.user.id,
       actorRole: "rider",
       eventType: "REQUEST_CREATED",
@@ -399,13 +451,71 @@ export async function POST(req: Request) {
     );
   }
 
+  let autoAccepted = false;
+  const tripAutoAccept = Boolean((inventory.trip as TripRow).auto_accept);
+  if (tripAutoAccept && created) {
+    const { data: driverProfile } = await auth.supabase
+      .from("profiles")
+      .select("driver_verification_status,driver_preferences")
+      .eq("id", inventory.trip.user_id)
+      .maybeSingle();
+    const compatibility = evaluateHardPreferenceCompatibility({
+      driverPreferences:
+        (driverProfile as { driver_preferences?: unknown } | null)?.driver_preferences ??
+        (inventory.trip as TripRow).driver_preferences,
+      riderPreferences: riderPreferencesSnapshot ?? {},
+      driverVerified:
+        (driverProfile as { driver_verification_status?: string } | null)?.driver_verification_status === "verified",
+      riderGender:
+        auth.user.user_metadata?.gender === "female" ||
+        auth.user.user_metadata?.gender === "male" ||
+        auth.user.user_metadata?.gender === "nonbinary"
+          ? auth.user.user_metadata.gender
+          : null,
+    });
+    if (compatibility.ok) {
+      const { data: acceptData, error: acceptErr } = await auth.supabase.rpc("accept_trip_request_atomic", {
+        p_request_id: created.id,
+        p_driver_user_id: inventory.trip.user_id,
+      });
+
+      if (!acceptErr && Array.isArray(acceptData) && acceptData.length > 0) {
+        const r = acceptData[0] as { ok?: boolean };
+        if (r.ok) {
+          autoAccepted = true;
+          const { data: refreshed } = await auth.supabase
+            .from("trip_requests")
+            .select("id,trip_id,rider_user_id,driver_user_id,requested_seats,needs_luggage,status,rider_name,driver_name,message,created_at")
+            .eq("id", created.id)
+            .maybeSingle();
+          if (refreshed) created = refreshed;
+          try {
+            await appendRequestEvent(auth.supabase, {
+              requestId: created.id,
+              tripId: created.trip_id,
+              actorUserId: inventory.trip.user_id,
+              actorRole: "driver",
+              eventType: "REQUEST_ACCEPTED",
+              metadata: { auto: true, hard_requirements_met: compatibility.hardRequirementsMet },
+            });
+          } catch {
+            // best-effort
+          }
+        }
+      }
+    }
+  }
+
+  const inv = await getSeatInventory(auth.supabase, tripId);
+
   return NextResponse.json(
     {
       ok: true,
       request: created,
-      seats_total: inventory.seatsTotal,
-      seats_taken: inventory.seatsTaken,
-      seats_left: inventory.seatsLeft,
+      seats_total: inv.seatsTotal,
+      seats_taken: inv.seatsTaken,
+      seats_left: inv.seatsLeft,
+      auto_accepted: autoAccepted,
     },
     { status: 201 }
   );

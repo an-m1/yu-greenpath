@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:logic": "node --test tests/request-seat-logic.test.mjs"
+    "test:logic": "node --test tests/request-seat-logic.test.mjs",
+    "test:matching": "node --import tsx --test tests/matching.test.ts",
+    "test": "node --test tests/request-seat-logic.test.mjs && node --import tsx --test tests/matching.test.ts"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",
@@ -41,6 +43,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "tailwindcss": "^4",
+    "tsx": "^4.21.0",
     "typescript": "^5"
   }
 }

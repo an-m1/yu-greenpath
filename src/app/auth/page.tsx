@@ -6,6 +6,7 @@ import Image from "next/image";
 import { Mail, Lock, ArrowRight, Shield } from "lucide-react";
 
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
+import { safeGetBrowserSession } from "@/lib/browser-session";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -83,6 +84,10 @@ export default function AuthPage() {
           setError(error.message);
         } else {
           setMsg("Signed up! Check your email if confirmation is enabled.");
+          const session = await safeGetBrowserSession(supabase, { silent: true });
+          if (session && (role === "driver" || role === "both")) {
+            window.location.href = "/onboarding/driver";
+          }
         }
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });

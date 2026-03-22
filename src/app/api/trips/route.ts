@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClientWithToken } from "@/lib/supabase/server";
+import { rankTripRequestsForDriver } from "@/lib/trip-request-ranking";
 
 type CreateTripBody = {
   from?: string;
@@ -18,6 +19,8 @@ type CreateTripBody = {
   route_geojson?: unknown;
   max_gap_m?: number | null;
   driver_preferences?: unknown;
+  auto_accept?: boolean;
+  trip_template_id?: string | null;
 };
 
 type TripRow = {
@@ -46,6 +49,11 @@ type TripRequestRow = {
   message?: string | null;
   created_at: string;
   updated_at?: string | null;
+  rider_preferences_snapshot?: unknown;
+  rider_start_lat?: number | null;
+  rider_start_lng?: number | null;
+  rider_end_lat?: number | null;
+  rider_end_lng?: number | null;
 };
 
 type PublicTripRow = {
@@ -223,11 +231,28 @@ export async function GET(req: Request) {
 
   let driverRequests: TripRequestRow[] = [];
   if (driverTripIds.length) {
-    const { data, error } = await auth.supabase
+    const longSelect =
+      "id,trip_id,rider_user_id,rider_name,driver_user_id,driver_name,requested_seats,needs_luggage,status,message,created_at,updated_at,rider_preferences_snapshot,rider_start_lat,rider_start_lng,rider_end_lat,rider_end_lng";
+    const shortSelect =
+      "id,trip_id,rider_user_id,rider_name,driver_user_id,driver_name,requested_seats,needs_luggage,status,message,created_at,updated_at";
+
+    const initialQuery = await auth.supabase
       .from("trip_requests")
-      .select("id,trip_id,rider_user_id,rider_name,driver_user_id,driver_name,requested_seats,needs_luggage,status,message,created_at,updated_at")
+      .select(longSelect)
       .in("trip_id", driverTripIds)
       .order("created_at", { ascending: false });
+    let data: unknown[] | null = initialQuery.data as unknown[] | null;
+    let error = initialQuery.error;
+
+    if (error?.code === "42703") {
+      const retry = await auth.supabase
+        .from("trip_requests")
+        .select(shortSelect)
+        .in("trip_id", driverTripIds)
+        .order("created_at", { ascending: false });
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error && !isMissingSchemaError(error)) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
@@ -322,7 +347,7 @@ export async function GET(req: Request) {
           departure_time: row.departure_time ?? null,
           seats: row.seats ?? 1,
           notes: row.notes ?? null,
-          created_at: row.created_at ?? null ?? undefined,
+          created_at: row.created_at ?? undefined,
         });
       }
     }
@@ -333,26 +358,86 @@ export async function GET(req: Request) {
     const seatsTaken = acceptedSeatMap.get(trip.id) ?? 0;
     const seatsLeft = Math.max(0, totalSeats - seatsTaken);
     const tripRequests = riderRequestsByTrip.get(trip.id) ?? [];
+    const byId = new Map(tripRequests.map((t) => [t.id, t]));
+
+    const startLat = getFiniteNumber((trip as { start_lat?: unknown }).start_lat);
+    const startLng = getFiniteNumber((trip as { start_lng?: unknown }).start_lng);
+    const endLat = getFiniteNumber((trip as { end_lat?: unknown }).end_lat);
+    const endLng = getFiniteNumber((trip as { end_lng?: unknown }).end_lng);
+
+    let ridersOut: Array<Record<string, unknown>> = tripRequests.map((reqRow) => ({
+      request_id: reqRow.id,
+      rider_user_id: reqRow.rider_user_id,
+      name: reqRow.rider_name ?? "Rider",
+      status: reqRow.status,
+      status_label: titleCaseStatus(reqRow.status),
+      requested_seats: reqRow.requested_seats,
+      needs_luggage: reqRow.needs_luggage,
+      message: reqRow.message ?? null,
+      requested_at: reqRow.created_at,
+      updated_at: reqRow.updated_at ?? reqRow.created_at,
+    }));
+
+    if (
+      tripRequests.length > 1 &&
+      typeof startLat === "number" &&
+      typeof startLng === "number" &&
+      typeof endLat === "number" &&
+      typeof endLng === "number"
+    ) {
+      try {
+        const ranked = rankTripRequestsForDriver(
+          tripRequests.map((tr) => ({
+            id: tr.id,
+            created_at: tr.created_at,
+            rider_preferences_snapshot: tr.rider_preferences_snapshot,
+            rider_start_lat: tr.rider_start_lat,
+            rider_start_lng: tr.rider_start_lng,
+            rider_end_lat: tr.rider_end_lat,
+            rider_end_lng: tr.rider_end_lng,
+          })),
+          (trip as { driver_preferences?: unknown }).driver_preferences,
+          {
+            start: { lat: startLat, lng: startLng },
+            end: { lat: endLat, lng: endLng },
+          }
+        );
+        ridersOut = ranked.map((r) => {
+          const row = byId.get(r.id);
+          if (!row) return null;
+          return {
+            request_id: r.id,
+            rider_user_id: row.rider_user_id,
+            name: row.rider_name ?? "Rider",
+            status: row.status,
+            status_label: titleCaseStatus(row.status),
+            requested_seats: row.requested_seats,
+            needs_luggage: row.needs_luggage,
+            message: row.message ?? null,
+            requested_at: row.created_at,
+            updated_at: row.updated_at ?? row.created_at,
+            rank: r.rank,
+            rank_score: r.rank_score,
+            rank_reasons: r.rank_reasons,
+            rank_summary: r.rank_summary,
+          };
+        }).filter((x): x is NonNullable<typeof x> => x !== null);
+      } catch {
+        // keep default order
+      }
+    }
 
     return {
       ...trip,
       role: "driver",
       status: cancellationMap.has(trip.id) ? "CANCELLED" : seatsLeft === 0 ? "FULL" : "OPEN",
+      recurring_template_id: getString((trip as { trip_template_id?: unknown }).trip_template_id),
+      recurrence_instance_date: getString((trip as { recurrence_instance_date?: unknown }).recurrence_instance_date),
+      auto_accept: Boolean((trip as { auto_accept?: unknown }).auto_accept),
       seats_total: totalSeats,
       seats_taken: seatsTaken,
       seats_available: seatsLeft,
-      riders: tripRequests.map((reqRow) => ({
-        request_id: reqRow.id,
-        rider_user_id: reqRow.rider_user_id,
-        name: reqRow.rider_name ?? "Rider",
-        status: reqRow.status,
-        status_label: titleCaseStatus(reqRow.status),
-        requested_seats: reqRow.requested_seats,
-        needs_luggage: reqRow.needs_luggage,
-        message: reqRow.message ?? null,
-        requested_at: reqRow.created_at,
-        updated_at: reqRow.updated_at ?? reqRow.created_at,
-      })),
+      riders: ridersOut,
     };
   });
 
@@ -511,6 +596,24 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "Rider accounts cannot post trips." }, { status: 403 });
   }
 
+  const requireDriverVerification = process.env.REQUIRE_DRIVER_VERIFICATION_FOR_POST === "true";
+  if (requireDriverVerification) {
+    const { data: prof, error: profErr } = await auth.supabase
+      .from("profiles")
+      .select("driver_verification_status")
+      .eq("id", auth.user.id)
+      .maybeSingle();
+    if (!profErr && prof) {
+      const status = (prof as { driver_verification_status?: string }).driver_verification_status ?? "none";
+      if (status !== "verified") {
+        return NextResponse.json(
+          { ok: false, error: "Driver verification is required before posting trips. Complete verification in Profile." },
+          { status: 403 }
+        );
+      }
+    }
+  }
+
   let body: unknown;
   try {
     body = await req.json();
@@ -537,6 +640,8 @@ export async function POST(req: Request) {
   const route_geojson = payload.route_geojson;
   const max_gap_m = getFiniteNumber(payload.max_gap_m);
   const driver_preferences = isRecord(payload.driver_preferences) ? payload.driver_preferences : null;
+  const auto_accept = Boolean(payload.auto_accept);
+  const trip_template_id = typeof payload.trip_template_id === "string" ? payload.trip_template_id : null;
 
   const hasSimple = !!from && !!to;
   const hasRoute =
@@ -588,13 +693,22 @@ export async function POST(req: Request) {
     duration_s: Math.round(duration_s!),
     max_gap_m: Math.round(max_gap_m!),
     driver_preferences,
+    auto_accept,
+    trip_template_id,
   };
 
   if (route_geojson !== undefined) {
     insertPayload.route_geojson = route_geojson;
   }
 
-  const { data, error } = await auth.supabase.from("trips").insert(insertPayload).select("*").single();
+  let { data, error } = await auth.supabase.from("trips").insert(insertPayload).select("*").single();
+
+  if (error?.code === "42703" && (error.message.includes("auto_accept") || error.message.includes("trip_template_id"))) {
+    const { auto_accept: _aa, trip_template_id: _tt, ...rest } = insertPayload;
+    const retry = await auth.supabase.from("trips").insert(rest).select("*").single();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     if (error.code === "42703" && error.message.includes("driver_preferences")) {

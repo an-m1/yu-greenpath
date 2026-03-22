@@ -1,6 +1,5 @@
 import React from "react"
 import type { Metadata, Viewport } from "next"
-import { Inter } from "next/font/google"
 import { Analytics } from "@vercel/analytics/react"
 import { PwaPrompts } from "@/components/pwa-prompts"
 import "./globals.css"
@@ -44,8 +43,6 @@ export const viewport: Viewport = {
   userScalable: false,
 }
 
-const inter = Inter({ subsets: ["latin"] })
-
 import { NavigationClient } from "@/components/navigation-client"
 
 export default function RootLayout({
@@ -55,7 +52,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${inter.className} antialiased`} suppressHydrationWarning>
+      <body className="font-sans antialiased" suppressHydrationWarning>
         <header className="fixed top-0 left-0 right-0 z-[1200] bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 border-b border-border">
           <NavigationClient />
         </header>

@@ -1,0 +1,21 @@
+Green Path MVP v2 — manual QA (repeat per release)
+
+Auth and roles
+- Sign up as rider, driver, and both; confirm nav shows Post Trip only when allowed.
+
+Profile
+- Open Ride preferences tab; save rider and driver defaults; reload and confirm values persist.
+
+Find ride
+- Run a search with and without saved route; confirm density hint appears when API returns one.
+- Request a ride; confirm driver sees request in My Trips (and realtime badge if enabled).
+
+Post trip
+- Preview route, post with auto-accept off and on (separate tests).
+- Post with recurring series: pick weekdays, confirm template appears under My Trips → Recurring series, then Expand 30 days and new trips appear.
+
+Matching
+- GET /api/match with coordinates returns same shape as POST (ok, matches, density_hints).
+
+Driver verification gate (only if REQUIRE_DRIVER_VERIFICATION_FOR_POST=true)
+- Unverified driver receives 403 on POST /api/trips; verified can post.

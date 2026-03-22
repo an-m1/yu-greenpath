@@ -1,20 +1,34 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import dynamic from "next/dynamic"
-import { Button } from "@/components/ui/button"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
-import { authedFetch } from "@/lib/authedFetch"
-import { defaultPreferences, RidePreferences, RidePreferencesPanel } from "@/components/ride-preferences"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { RidePreferencesPanel, defaultPreferences } from "@/components/ride-preferences"
 import { RideRequestModal } from "@/components/ride-request-modal"
+import { MapView, type Location, type Route } from "@/components/map-view"
+import { authedFetch } from "@/lib/authedFetch"
+import { mergeRidePreferences } from "@/lib/preferences-schema"
+import { cn } from "@/lib/utils"
 import { Clock, Crosshair, Filter, MapPin, Navigation, Search, Users } from "lucide-react"
 
-const MapUI = dynamic(() => import("./_map-ui"), { ssr: false })
-
 type LatLng = { lat: number; lng: number }
-type LineString = { type: "LineString"; coordinates: [number, number][] } // [lng, lat]
+
+type SavedRouteRow = {
+  id: string
+  label: string
+  start_label?: string | null
+  end_label?: string | null
+  start_lat?: number | null
+  start_lng?: number | null
+  end_lat?: number | null
+  end_lng?: number | null
+  default_max_gap_m?: number | null
+}
+type LineString = { type: "LineString"; coordinates: [number, number][] }
 
 type Match = {
   trip: {
@@ -32,7 +46,6 @@ type Match = {
     seats_left?: number
     departure_time?: string | null
     notes?: string | null
-    driver_preferences?: RidePreferences
     preference_match_count?: number
     preference_total?: number
     preference_match_percent?: number
@@ -42,6 +55,9 @@ type Match = {
   overlap?: number
   dStartM?: number
   dEndM?: number
+  summary?: string
+  hard_requirements_met?: string[]
+  relaxedSoftPrefsUsed?: string[]
 }
 
 type NominatimResult = { display_name: string; lat: string; lon: string }
@@ -51,32 +67,33 @@ type GeoapifyResult = {
   lon: number
   place_id?: string
   name?: string
-  result_type?: string
   address_line1?: string
   address_line2?: string
-  city?: string
-  state?: string
-  country?: string
 }
 
 function isLineString(value: unknown): value is LineString {
   if (!value || typeof value !== "object") return false
-  const v = value as { type?: unknown; coordinates?: unknown }
-  if (v.type !== "LineString" || !Array.isArray(v.coordinates)) return false
-  return v.coordinates.every(
-    (c) =>
-      Array.isArray(c) &&
-      c.length === 2 &&
-      typeof c[0] === "number" &&
-      Number.isFinite(c[0]) &&
-      typeof c[1] === "number" &&
-      Number.isFinite(c[1])
+  const candidate = value as { type?: unknown; coordinates?: unknown }
+  return (
+    candidate.type === "LineString" &&
+    Array.isArray(candidate.coordinates) &&
+    candidate.coordinates.every(
+      (point) =>
+        Array.isArray(point) &&
+        point.length === 2 &&
+        typeof point[0] === "number" &&
+        typeof point[1] === "number"
+    )
   )
 }
 
+function lineStringToPoints(line: LineString): Location[] {
+  return line.coordinates.map(([lng, lat]) => ({ lat, lng }))
+}
+
 function haversineMeters(aLat: number, aLng: number, bLat: number, bLng: number) {
-  const R = 6371000
-  const toRad = (d: number) => (d * Math.PI) / 180
+  const radius = 6371000
+  const toRad = (value: number) => (value * Math.PI) / 180
   const dLat = toRad(bLat - aLat)
   const dLng = toRad(bLng - aLng)
   const lat1 = toRad(aLat)
@@ -84,13 +101,13 @@ function haversineMeters(aLat: number, aLng: number, bLat: number, bLng: number)
   const x =
     Math.sin(dLat / 2) ** 2 +
     Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2
-  return 2 * R * Math.asin(Math.sqrt(x))
+  return 2 * radius * Math.asin(Math.sqrt(x))
 }
 
 function getMatchScoreColor(score: number) {
-  if (score >= 75) return "border-green-300 text-green-700 bg-green-50"
-  if (score >= 50) return "border-amber-300 text-amber-700 bg-amber-50"
-  return "border-zinc-300 text-zinc-600 bg-zinc-50"
+  if (score >= 75) return "border-green-300 bg-green-50 text-green-700"
+  if (score >= 50) return "border-amber-300 bg-amber-50 text-amber-700"
+  return "border-zinc-300 bg-zinc-50 text-zinc-600"
 }
 
 function formatMismatchKey(key: string) {
@@ -125,18 +142,15 @@ function formatMismatchKey(key: string) {
 }
 
 async function geocode(query: string, endpoint: string) {
-  const url = `${endpoint}?q=${encodeURIComponent(query)}`
-  const res = await fetch(url)
-  if (!res.ok) throw new Error("Geocode failed")
-  const data: NominatimResult[] = await res.json()
-  return data
+  const response = await fetch(`${endpoint}?q=${encodeURIComponent(query)}`)
+  if (!response.ok) throw new Error("Geocode failed")
+  return (await response.json()) as NominatimResult[]
 }
 
 async function route(start: LatLng, end: LatLng, endpoint: string) {
-  const url = `${endpoint}?start=${start.lat},${start.lng}&end=${end.lat},${end.lng}`
-  const res = await fetch(url)
-  if (!res.ok) throw new Error("Route failed")
-  return res.json()
+  const response = await fetch(`${endpoint}?start=${start.lat},${start.lng}&end=${end.lat},${end.lng}`)
+  if (!response.ok) throw new Error("Route failed")
+  return response.json()
 }
 
 export default function FindRidePage() {
@@ -145,11 +159,10 @@ export default function FindRidePage() {
   const [endText, setEndText] = useState("")
   const [start, setStart] = useState<LatLng | null>(null)
   const [end, setEnd] = useState<LatLng | null>(null)
-
   const [riderRoute, setRiderRoute] = useState<LineString | null>(null)
   const [matches, setMatches] = useState<Match[]>([])
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null)
-
+  const [showMap, setShowMap] = useState(true)
   const [maxKm, setMaxKm] = useState(10)
   const [visibleCount, setVisibleCount] = useState(3)
   const [hasSearched, setHasSearched] = useState(false)
@@ -158,10 +171,12 @@ export default function FindRidePage() {
   const [showPreferences, setShowPreferences] = useState(false)
   const [preferenceMinPercent, setPreferenceMinPercent] = useState(0)
   const [riderPreferences, setRiderPreferences] = useState(defaultPreferences)
-
+  const [densityHint, setDensityHint] = useState<string | null>(null)
+  const [savedRoutesFull, setSavedRoutesFull] = useState<SavedRouteRow[]>([])
+  const [selectedSavedRouteId, setSelectedSavedRouteId] = useState<string>("__none__")
+  const [savingRoute, setSavingRoute] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
   const [startSuggestions, setStartSuggestions] = useState<GeoapifyResult[]>([])
   const [endSuggestions, setEndSuggestions] = useState<GeoapifyResult[]>([])
   const [startActive, setStartActive] = useState(0)
@@ -174,13 +189,13 @@ export default function FindRidePage() {
   const [endError, setEndError] = useState<string | null>(null)
   const [locatingStart, setLocatingStart] = useState(false)
   const [startLocationError, setStartLocationError] = useState<string | null>(null)
-
   const startInputRef = useRef<HTMLInputElement | null>(null)
   const endInputRef = useRef<HTMLInputElement | null>(null)
+  const startRequestRef = useRef(0)
+  const endRequestRef = useRef(0)
   const [startDropdownRect, setStartDropdownRect] = useState<DOMRect | null>(null)
   const [endDropdownRect, setEndDropdownRect] = useState<DOMRect | null>(null)
   const preferencesPanelRef = useRef<HTMLDivElement | null>(null)
-
   const defaultBias = useMemo(() => ({ lat: 43.7735, lng: -79.5019 }), [])
   const [lastStartBias, setLastStartBias] = useState<LatLng | null>(null)
   const [lastEndBias, setLastEndBias] = useState<LatLng | null>(null)
@@ -188,189 +203,240 @@ export default function FindRidePage() {
   const geocodeEndpoint = process.env.NEXT_PUBLIC_GEOCODE_ENDPOINT || "/api/geocode"
   const routeEndpoint = process.env.NEXT_PUBLIC_ROUTE_ENDPOINT || "/api/route"
 
-  const selectedDriverRoute = useMemo(() => {
-    if (!selectedTripId) return null
-    const selected = matches.find((m) => m.trip.id === selectedTripId)
-    const g = selected?.trip?.route_geojson
-    return isLineString(g) ? g : null
-  }, [matches, selectedTripId])
-
-  const selectedDriverStart = useMemo(() => {
-    if (!selectedTripId) return null
-    const t = matches.find((m) => m.trip.id === selectedTripId)?.trip
-    if (!t || typeof t.start_lat !== "number" || typeof t.start_lng !== "number") return null
-    return { lat: t.start_lat, lng: t.start_lng }
-  }, [matches, selectedTripId])
-
-  const selectedDriverEnd = useMemo(() => {
-    if (!selectedTripId) return null
-    const t = matches.find((m) => m.trip.id === selectedTripId)?.trip
-    if (!t || typeof t.end_lat !== "number" || typeof t.end_lng !== "number") return null
-    return { lat: t.end_lat, lng: t.end_lng }
-  }, [matches, selectedTripId])
-
   const filteredMatches = useMemo(() => {
-    const maxM = maxKm * 1000
-    return matches.filter((m) => {
-      if (typeof m.dStartM === "number" && typeof m.dEndM === "number") {
-        const dStart = m.dStartM
-        const dEnd = m.dEndM
-        return dStart <= maxM && dEnd <= maxM
+    const maxMeters = maxKm * 1000
+    return matches.filter((match) => {
+      if (typeof match.dStartM === "number" && typeof match.dEndM === "number") {
+        return match.dStartM <= maxMeters && match.dEndM <= maxMeters
       }
 
       const hasTripCoords =
-        typeof m.trip.start_lat === "number" &&
-        typeof m.trip.start_lng === "number" &&
-        typeof m.trip.end_lat === "number" &&
-        typeof m.trip.end_lng === "number" &&
+        typeof match.trip.start_lat === "number" &&
+        typeof match.trip.start_lng === "number" &&
+        typeof match.trip.end_lat === "number" &&
+        typeof match.trip.end_lng === "number" &&
         !!start &&
         !!end
 
       if (!hasTripCoords) return true
 
-      const dStart = haversineMeters(
-        start!.lat,
-        start!.lng,
-        m.trip.start_lat!,
-        m.trip.start_lng!
-      )
-      const dEnd = haversineMeters(
-        end!.lat,
-        end!.lng,
-        m.trip.end_lat!,
-        m.trip.end_lng!
-      )
-
-      return dStart <= maxM && dEnd <= maxM
+      const dStart = haversineMeters(start!.lat, start!.lng, match.trip.start_lat!, match.trip.start_lng!)
+      const dEnd = haversineMeters(end!.lat, end!.lng, match.trip.end_lat!, match.trip.end_lng!)
+      return dStart <= maxMeters && dEnd <= maxMeters
     })
-  }, [matches, maxKm, start, end])
+  }, [end, matches, maxKm, start])
 
   const visibleMatches = useMemo(
     () => filteredMatches.slice(0, visibleCount),
     [filteredMatches, visibleCount]
   )
 
-  useEffect(() => {
-    setVisibleCount(3)
-    setSelectedTripId(null)
-  }, [maxKm])
+  const pickupLocation = useMemo<Location | null>(
+    () => (start ? { ...start, label: startText || "Pickup" } : null),
+    [start, startText]
+  )
 
-  useEffect(() => {
-    if (!hasSearched) return
-    if (loading) return
-    if (!startText.trim() || !endText.trim()) return
+  const destinationLocation = useMemo<Location | null>(
+    () => (end ? { ...end, label: endText || "Destination" } : null),
+    [end, endText]
+  )
 
-    const timer = setTimeout(() => {
-      handleSearch()
-    }, 300)
+  const mapRoutes = useMemo<Route[]>(() => {
+    const riderBase = riderRoute ? lineStringToPoints(riderRoute) : []
+    return filteredMatches.map((match, index) => {
+      const geometry = isLineString(match.trip.route_geojson) ? lineStringToPoints(match.trip.route_geojson) : riderBase
+      const points =
+        geometry.length > 1
+          ? geometry
+          : [
+              pickupLocation ?? {
+                lat: match.trip.start_lat ?? 43.7735,
+                lng: match.trip.start_lng ?? -79.5019,
+                label: match.trip.start_label,
+              },
+              destinationLocation ?? {
+                lat: match.trip.end_lat ?? 43.7615,
+                lng: match.trip.end_lng ?? -79.4112,
+                label: match.trip.end_label,
+              },
+            ]
 
-    return () => clearTimeout(timer)
-  }, [maxKm])
+      const detourKm =
+        typeof match.dStartM === "number" && typeof match.dEndM === "number"
+          ? `${((match.dStartM + match.dEndM) / 1000).toFixed(1)} km detour`
+          : undefined
+
+      return {
+        id: match.trip.id,
+        points,
+        isOptimal: index === 0,
+        duration: match.trip.departure_time
+          ? new Date(match.trip.departure_time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+          : "Time TBD",
+        distance: detourKm,
+        trafficLevel: match.score >= 75 ? "low" : match.score >= 50 ? "moderate" : "heavy",
+      }
+    })
+  }, [destinationLocation, filteredMatches, pickupLocation, riderRoute])
+
+  const selectedRouteId = selectedTripId ?? mapRoutes[0]?.id ?? ""
 
   useEffect(() => {
     setMounted(true)
   }, [])
 
   useEffect(() => {
-    if (typeof window === "undefined") return
     try {
-      const s = window.localStorage.getItem("lastStartBias")
-      const e = window.localStorage.getItem("lastEndBias")
-      if (s) setLastStartBias(JSON.parse(s))
-      if (e) setLastEndBias(JSON.parse(e))
+      const storedStart = window.localStorage.getItem("lastStartBias")
+      const storedEnd = window.localStorage.getItem("lastEndBias")
+      if (storedStart) setLastStartBias(JSON.parse(storedStart))
+      if (storedEnd) setLastEndBias(JSON.parse(storedEnd))
     } catch {
-      // ignore
+      // ignore storage issues
     }
   }, [])
 
   useEffect(() => {
+    if (!mounted) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await authedFetch("/api/profile")
+        if (!res.ok || cancelled) return
+        const data = (await res.json()) as { profile?: { rider_preferences?: unknown } }
+        const prefs = data?.profile?.rider_preferences
+        if (prefs !== undefined && !cancelled) {
+          setRiderPreferences(mergeRidePreferences(prefs))
+        }
+      } catch {
+        // ignore
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [mounted])
+
+  useEffect(() => {
+    if (!mounted) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await authedFetch("/api/saved-routes")
+        if (!res.ok || cancelled) return
+        const data = (await res.json()) as { routes?: SavedRouteRow[] }
+        if (Array.isArray(data?.routes) && !cancelled) {
+          setSavedRoutesFull(data.routes)
+        }
+      } catch {
+        // ignore
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [mounted])
+
+  function applySavedRoute(id: string) {
+    const r = savedRoutesFull.find((x) => x.id === id)
+    if (!r) return
+    const s1 = r.start_label?.trim() ?? ""
+    const s2 = r.end_label?.trim() ?? ""
+    if (s1) setStartText(s1)
+    if (s2) setEndText(s2)
+    if (typeof r.start_lat === "number" && typeof r.start_lng === "number") {
+      setStart({ lat: r.start_lat, lng: r.start_lng })
+    } else {
+      setStart(null)
+    }
+    if (typeof r.end_lat === "number" && typeof r.end_lng === "number") {
+      setEnd({ lat: r.end_lat, lng: r.end_lng })
+    } else {
+      setEnd(null)
+    }
+    setRiderRoute(null)
+    if (typeof r.default_max_gap_m === "number" && r.default_max_gap_m > 0) {
+      setMaxKm(Math.max(2, Math.min(25, Math.round(r.default_max_gap_m / 1000))))
+    }
+  }
+
+  useEffect(() => {
     if (!startFocused) return
-    const q = startText.trim()
-    if (q.length < 2) {
+    const query = startText.trim()
+    if (query.length < 2) {
       setStartSuggestions([])
       setStartActive(0)
       return
     }
 
-    const controller = new AbortController()
     const bias = start ?? lastStartBias ?? defaultBias
-    const timer = setTimeout(async () => {
+    const requestId = ++startRequestRef.current
+    const timer = window.setTimeout(async () => {
       setStartLoading(true)
       setStartError(null)
       try {
-        const res = await fetch(
-          `/api/autocomplete?text=${encodeURIComponent(q)}&biasLat=${bias.lat}&biasLng=${bias.lng}&limit=8`,
-          { signal: controller.signal }
+        const response = await fetch(
+          `/api/autocomplete?text=${encodeURIComponent(query)}&biasLat=${bias.lat}&biasLng=${bias.lng}&limit=8`
         )
-        if (!res.ok) {
+        if (requestId !== startRequestRef.current) return
+        if (!response.ok) {
           setStartError("Suggestions unavailable")
           return
         }
-        const data = await res.json()
-        const results = Array.isArray(data?.results) ? (data.results as GeoapifyResult[]) : []
-        setStartSuggestions(results)
+        const data = await response.json()
+        setStartSuggestions(Array.isArray(data?.results) ? data.results : [])
         setStartActive(0)
-      } catch (e) {
-        if (e instanceof DOMException && e.name === "AbortError") return
+      } catch {
+        if (requestId !== startRequestRef.current) return
         setStartError("Suggestions unavailable")
       } finally {
-        setStartLoading(false)
+        if (requestId === startRequestRef.current) setStartLoading(false)
       }
     }, 250)
 
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [startText, startFocused, start, defaultBias])
+    return () => window.clearTimeout(timer)
+  }, [defaultBias, lastStartBias, start, startFocused, startText])
 
   useEffect(() => {
     if (!endFocused) return
-    const q = endText.trim()
-    if (q.length < 2) {
+    const query = endText.trim()
+    if (query.length < 2) {
       setEndSuggestions([])
       setEndActive(0)
       return
     }
 
-    const controller = new AbortController()
     const bias = end ?? lastEndBias ?? defaultBias
-    const timer = setTimeout(async () => {
+    const requestId = ++endRequestRef.current
+    const timer = window.setTimeout(async () => {
       setEndLoading(true)
       setEndError(null)
       try {
-        const res = await fetch(
-          `/api/autocomplete?text=${encodeURIComponent(q)}&biasLat=${bias.lat}&biasLng=${bias.lng}&limit=8`,
-          { signal: controller.signal }
+        const response = await fetch(
+          `/api/autocomplete?text=${encodeURIComponent(query)}&biasLat=${bias.lat}&biasLng=${bias.lng}&limit=8`
         )
-        if (!res.ok) {
+        if (requestId !== endRequestRef.current) return
+        if (!response.ok) {
           setEndError("Suggestions unavailable")
           return
         }
-        const data = await res.json()
-        const results = Array.isArray(data?.results) ? (data.results as GeoapifyResult[]) : []
-        setEndSuggestions(results)
+        const data = await response.json()
+        setEndSuggestions(Array.isArray(data?.results) ? data.results : [])
         setEndActive(0)
-      } catch (e) {
-        if (e instanceof DOMException && e.name === "AbortError") return
+      } catch {
+        if (requestId !== endRequestRef.current) return
         setEndError("Suggestions unavailable")
       } finally {
-        setEndLoading(false)
+        if (requestId === endRequestRef.current) setEndLoading(false)
       }
     }, 250)
 
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [endText, endFocused, end, defaultBias])
+    return () => window.clearTimeout(timer)
+  }, [defaultBias, end, endFocused, endText, lastEndBias])
 
   useLayoutEffect(() => {
     if (!startFocused) return
-    const update = () => {
-      const rect = startInputRef.current?.getBoundingClientRect() ?? null
-      setStartDropdownRect(rect)
-    }
+    const update = () => setStartDropdownRect(startInputRef.current?.getBoundingClientRect() ?? null)
     update()
     window.addEventListener("scroll", update, true)
     window.addEventListener("resize", update)
@@ -378,14 +444,11 @@ export default function FindRidePage() {
       window.removeEventListener("scroll", update, true)
       window.removeEventListener("resize", update)
     }
-  }, [startFocused, startSuggestions.length, startLoading, startError])
+  }, [startError, startFocused, startLoading, startSuggestions.length])
 
   useLayoutEffect(() => {
     if (!endFocused) return
-    const update = () => {
-      const rect = endInputRef.current?.getBoundingClientRect() ?? null
-      setEndDropdownRect(rect)
-    }
+    const update = () => setEndDropdownRect(endInputRef.current?.getBoundingClientRect() ?? null)
     update()
     window.addEventListener("scroll", update, true)
     window.addEventListener("resize", update)
@@ -393,39 +456,36 @@ export default function FindRidePage() {
       window.removeEventListener("scroll", update, true)
       window.removeEventListener("resize", update)
     }
-  }, [endFocused, endSuggestions.length, endLoading, endError])
+  }, [endError, endFocused, endLoading, endSuggestions.length])
 
-  const handleSelectSuggestion = (kind: "start" | "end", s: GeoapifyResult) => {
-    const coords = { lat: s.lat, lng: s.lon }
+  const handleSelectSuggestion = (kind: "start" | "end", suggestion: GeoapifyResult) => {
+    const coords = { lat: suggestion.lat, lng: suggestion.lon }
     if (kind === "start") {
-      setStartText(s.formatted)
+      setStartText(suggestion.formatted)
       setStart(coords)
       setStartSuggestions([])
       setStartActive(0)
       setLastStartBias(coords)
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem("lastStartBias", JSON.stringify(coords))
-      }
+      window.localStorage.setItem("lastStartBias", JSON.stringify(coords))
     } else {
-      setEndText(s.formatted)
+      setEndText(suggestion.formatted)
       setEnd(coords)
       setEndSuggestions([])
       setEndActive(0)
       setLastEndBias(coords)
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem("lastEndBias", JSON.stringify(coords))
-      }
+      window.localStorage.setItem("lastEndBias", JSON.stringify(coords))
     }
   }
 
   async function handleUseCurrentLocation() {
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
+    if (!navigator.geolocation) {
       setStartLocationError("Geolocation is not supported on this device.")
       return
     }
 
     setLocatingStart(true)
     setStartLocationError(null)
+
     try {
       const position = await new Promise<GeolocationPosition>((resolve, reject) => {
         navigator.geolocation.getCurrentPosition(resolve, reject, {
@@ -439,14 +499,11 @@ export default function FindRidePage() {
         lat: position.coords.latitude,
         lng: position.coords.longitude,
       }
+
       setStart(coords)
       setStartText("Current location")
-      setStartSuggestions([])
-      setStartActive(0)
       setLastStartBias(coords)
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem("lastStartBias", JSON.stringify(coords))
-      }
+      window.localStorage.setItem("lastStartBias", JSON.stringify(coords))
     } catch {
       setStartLocationError("Could not access your location. Please allow location permission.")
     } finally {
@@ -463,97 +520,126 @@ export default function FindRidePage() {
     setHasSearched(true)
 
     try {
-      let sLL = start
-      let eLL = end
+      let startPoint = start
+      let endPoint = end
 
-      if (!sLL) {
-        const s = await geocode(startText, geocodeEndpoint)
-        const s0 = s?.[0]
-        if (!s0) throw new Error("Could not find the start address")
-        sLL = { lat: Number(s0.lat), lng: Number(s0.lon) }
-        setStart(sLL)
+      if (!startPoint) {
+        const startResults = await geocode(startText, geocodeEndpoint)
+        const first = startResults[0]
+        if (!first) throw new Error("Could not find the start address")
+        startPoint = { lat: Number(first.lat), lng: Number(first.lon) }
+        setStart(startPoint)
       }
 
-      if (!eLL) {
-        const e = await geocode(endText, geocodeEndpoint)
-        const e0 = e?.[0]
-        if (!e0) throw new Error("Could not find the destination address")
-        eLL = { lat: Number(e0.lat), lng: Number(e0.lon) }
-        setEnd(eLL)
+      if (!endPoint) {
+        const endResults = await geocode(endText, geocodeEndpoint)
+        const first = endResults[0]
+        if (!first) throw new Error("Could not find the destination address")
+        endPoint = { lat: Number(first.lat), lng: Number(first.lon) }
+        setEnd(endPoint)
       }
 
-      const r = await route(sLL, eLL, routeEndpoint)
-      const r0 = r?.routes?.[0]
-      if (!r0?.geometry) throw new Error("Routing returned no geometry")
-      setRiderRoute(r0.geometry as LineString)
+      const routeResponse = await route(startPoint, endPoint, routeEndpoint)
+      const firstRoute = routeResponse?.routes?.[0]
+      if (!firstRoute?.geometry) throw new Error("Routing returned no geometry")
+      setRiderRoute(firstRoute.geometry as LineString)
 
-      const res = await authedFetch("/api/match", {
+      const response = await authedFetch("/api/match", {
         method: "POST",
         body: JSON.stringify({
           from: startText,
           to: endText,
-          start_lat: sLL.lat,
-          start_lng: sLL.lng,
-          end_lat: eLL.lat,
-          end_lng: eLL.lng,
-          rider_route_geojson: r0.geometry,
+          start_lat: startPoint.lat,
+          start_lng: startPoint.lng,
+          end_lat: endPoint.lat,
+          end_lng: endPoint.lng,
+          rider_route_geojson: firstRoute.geometry,
           rider_preferences: riderPreferences,
           limit: 30,
         }),
       })
 
-      const json = await res.json()
-      if (!res.ok || !json?.ok) throw new Error(json?.error || "Match search failed")
+      const data = await response.json()
+      if (!response.ok || !data?.ok) throw new Error(data?.error || "Match search failed")
+
+      const hint = data?.density_hints?.note
+      setDensityHint(typeof hint === "string" && hint.trim() ? hint : null)
+
       setPreferenceMinPercent(
-        typeof json?.applied_preference_min_percent === "number"
-          ? Math.max(0, Math.min(100, Math.round(json.applied_preference_min_percent)))
+        typeof data?.applied_preference_min_percent === "number"
+          ? Math.max(0, Math.min(100, Math.round(data.applied_preference_min_percent)))
           : 0
       )
 
-      const withRating: Match[] = (json.matches ?? []).map((m: Match) => ({
-        ...m,
+      const hydratedMatches: Match[] = (data.matches ?? []).map((match: Match) => ({
+        ...match,
         trip: {
-          ...m.trip,
-          driver_name: m.trip.driver_name ?? "York Driver",
-          driver_rating: m.trip.driver_rating ?? 4.3,
-          seats: m.trip.seats ?? 3,
+          ...match.trip,
+          driver_name: match.trip.driver_name ?? "York Driver",
+          driver_rating: match.trip.driver_rating ?? 4.3,
+          seats: match.trip.seats ?? 3,
           seats_left:
-            typeof m.trip.seats_left === "number"
-              ? Math.max(0, m.trip.seats_left)
-              : m.trip.seats ?? 3,
-          preference_match_count: m.trip.preference_match_count ?? 0,
-          preference_total: m.trip.preference_total ?? 0,
+            typeof match.trip.seats_left === "number"
+              ? Math.max(0, match.trip.seats_left)
+              : match.trip.seats ?? 3,
           preference_match_percent:
-            typeof m.trip.preference_match_percent === "number"
-              ? m.trip.preference_match_percent
+            typeof match.trip.preference_match_percent === "number"
+              ? match.trip.preference_match_percent
               : 100,
-          preference_mismatches: Array.isArray(m.trip.preference_mismatches)
-            ? m.trip.preference_mismatches
+          preference_mismatches: Array.isArray(match.trip.preference_mismatches)
+            ? match.trip.preference_mismatches
             : [],
         },
       }))
 
-      withRating.sort((a, b) => {
+      hydratedMatches.sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score
-        const bPref = b.trip.preference_match_percent ?? 0
-        const aPref = a.trip.preference_match_percent ?? 0
-        if (bPref !== aPref) return bPref - aPref
-        return (b.trip.driver_rating ?? 0) - (a.trip.driver_rating ?? 0)
+        return (b.trip.preference_match_percent ?? 0) - (a.trip.preference_match_percent ?? 0)
       })
 
-      setMatches(withRating)
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Something went wrong")
+      setMatches(hydratedMatches)
+      if (hydratedMatches[0]) setSelectedTripId(hydratedMatches[0].trip.id)
+    } catch (value: unknown) {
+      setError(value instanceof Error ? value.message : "Something went wrong")
     } finally {
       setLoading(false)
     }
   }
 
-  const showResults = Boolean(start && end && riderRoute && (filteredMatches.length > 0 || !loading))
+  async function handleSaveCurrentRoute() {
+    if (!startText.trim() || !endText.trim() || !start || !end) {
+      setError("Select both pickup and destination before saving a route.")
+      return
+    }
 
-  const handleRequestRide = (match: Match) => {
-    setSelectedMatch(match)
-    setIsModalOpen(true)
+    try {
+      setSavingRoute(true)
+      setError(null)
+      const response = await authedFetch("/api/saved-routes", {
+        method: "POST",
+        body: JSON.stringify({
+          label: `${startText} → ${endText}`.slice(0, 120),
+          start_label: startText,
+          end_label: endText,
+          start_lat: start.lat,
+          start_lng: start.lng,
+          end_lat: end.lat,
+          end_lng: end.lng,
+          default_max_gap_m: maxKm * 1000,
+        }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok || !data?.ok) throw new Error(data?.error || "Could not save route")
+      const refresh = await authedFetch("/api/saved-routes")
+      const refreshed = (await refresh.json().catch(() => ({}))) as { routes?: SavedRouteRow[] }
+      if (Array.isArray(refreshed.routes)) {
+        setSavedRoutesFull(refreshed.routes)
+      }
+    } catch (value) {
+      setError(value instanceof Error ? value.message : "Could not save route")
+    } finally {
+      setSavingRoute(false)
+    }
   }
 
   const handleOpenFilters = () => {
@@ -563,51 +649,80 @@ export default function FindRidePage() {
     })
   }
 
-  return (
-    <div className="container mx-auto max-w-4xl px-4 py-8 space-y-6">
-      <div className="space-y-2">
-        <h1 className="text-2xl font-semibold">Find a Ride</h1>
-        <p className="text-sm text-zinc-600">
-          Enter your start and destination to see matching drivers.
-        </p>
-      </div>
+  const handleRequestRide = (match: Match) => {
+    setSelectedMatch(match)
+    setIsModalOpen(true)
+  }
 
-      <Card>
-        <CardContent className="p-4 space-y-4">
-          <div className="grid gap-3 md:grid-cols-2">
+  return (
+    <div className="container mx-auto max-w-5xl space-y-6 px-4 py-8">
+      <section className="space-y-2">
+        <Badge variant="secondary" className="rounded-full px-3 py-1 text-xs uppercase tracking-[0.2em]">
+          Scheduled Matching
+        </Badge>
+        <h1 className="text-3xl font-semibold tracking-tight">Find a ride with route-aware matching.</h1>
+        <p className="max-w-2xl text-sm text-muted-foreground">
+          Search scheduled trips, compare route quality on the embedded map, and request the best option without extra header clutter.
+        </p>
+      </section>
+
+      <Card className="border-border shadow-sm">
+        <CardContent className="space-y-4 p-5">
+          {savedRoutesFull.length > 0 && (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+              <div className="space-y-1">
+                <Label className="text-sm font-medium">Saved route</Label>
+                <Select
+                  value={selectedSavedRouteId}
+                  onValueChange={(v) => {
+                    setSelectedSavedRouteId(v)
+                    if (v !== "__none__") applySavedRoute(v)
+                  }}
+                >
+                  <SelectTrigger className="w-full sm:w-[min(100%,320px)]">
+                    <SelectValue placeholder="Load labels and coordinates" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">None</SelectItem>
+                    {savedRoutesFull.map((r) => (
+                      <SelectItem key={r.id} value={r.id}>
+                        {r.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+          <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2">
-              <label className="text-sm font-medium">Start</label>
+              <label className="text-sm font-medium">Pickup</label>
               <div className="relative">
                 <input
                   ref={startInputRef}
-                  className="w-full rounded-md border px-3 py-2 pr-28 text-sm"
+                  className="w-full rounded-xl border px-3 py-3 pr-28 text-sm"
                   placeholder="e.g., York University Keele Campus"
                   value={startText}
-                  onChange={(e) => {
-                    setStartText(e.target.value)
+                  onChange={(event) => {
+                    setStartText(event.target.value)
                     setStart(null)
+                    setRiderRoute(null)
                   }}
                   onFocus={() => setStartFocused(true)}
-                  onBlur={() => setTimeout(() => setStartFocused(false), 150)}
-                  onKeyDown={(e) => {
+                  onBlur={() => window.setTimeout(() => setStartFocused(false), 150)}
+                  onKeyDown={(event) => {
                     if (!startSuggestions.length) return
-                    if (e.key === "ArrowDown") {
-                      e.preventDefault()
-                      setStartActive((i) => Math.min(i + 1, startSuggestions.length - 1))
-                    } else if (e.key === "ArrowUp") {
-                      e.preventDefault()
-                      setStartActive((i) => Math.max(i - 1, 0))
-                    } else if (e.key === "Home") {
-                      e.preventDefault()
-                      setStartActive(0)
-                    } else if (e.key === "End") {
-                      e.preventDefault()
-                      setStartActive(startSuggestions.length - 1)
-                    } else if (e.key === "Enter") {
-                      e.preventDefault()
-                      const s = startSuggestions[startActive]
-                      if (s) handleSelectSuggestion("start", s)
-                    } else if (e.key === "Escape") {
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault()
+                      setStartActive((value) => Math.min(value + 1, startSuggestions.length - 1))
+                    } else if (event.key === "ArrowUp") {
+                      event.preventDefault()
+                      setStartActive((value) => Math.max(value - 1, 0))
+                    } else if (event.key === "Enter") {
+                      event.preventDefault()
+                      const suggestion = startSuggestions[startActive]
+                      if (suggestion) handleSelectSuggestion("start", suggestion)
+                    } else if (event.key === "Escape") {
                       setStartSuggestions([])
                     }
                   }}
@@ -618,7 +733,7 @@ export default function FindRidePage() {
                   size="sm"
                   onClick={handleUseCurrentLocation}
                   disabled={locatingStart}
-                  className="absolute right-1 top-1/2 h-7 -translate-y-1/2 px-2 text-xs"
+                  className="absolute right-1 top-1/2 h-8 -translate-y-1/2 rounded-full px-3 text-xs"
                 >
                   <Crosshair className="mr-1 h-3 w-3" />
                   {locatingStart ? "Locating..." : "Use current"}
@@ -629,96 +744,72 @@ export default function FindRidePage() {
                   startDropdownRect &&
                   createPortal(
                     <div
-                      className="rounded-md border shadow-2xl ring-1 ring-black/10"
+                      className="rounded-xl border bg-white shadow-2xl"
                       style={{
                         position: "fixed",
                         top: startDropdownRect.bottom + 4,
                         left: startDropdownRect.left,
                         width: startDropdownRect.width,
                         zIndex: 2147483647,
-                        pointerEvents: "auto",
-                        isolation: "isolate",
-                        backgroundColor: "#ffffff",
                       }}
                     >
-                      <div
-                        className="absolute inset-0 bg-white"
-                        style={{ pointerEvents: "none", backgroundColor: "#ffffff" }}
-                      />
-                      <div className="relative z-10">
-                        {startLoading && (
-                          <div className="px-3 py-2 text-xs text-zinc-500">Searching…</div>
-                        )}
-                        {!startLoading && startError && (
-                          <div className="px-3 py-2 text-xs text-red-600">{startError}</div>
-                        )}
-                        {!startLoading && startSuggestions.length === 0 && (
-                          <div className="px-3 py-2 text-xs text-zinc-500">No results</div>
-                        )}
-                        {!startLoading &&
-                          startSuggestions.map((s, idx) => (
-                            <button
-                              key={`${s.place_id ?? s.formatted}-${idx}`}
-                              type="button"
-                              className={`w-full text-left px-3 py-2 text-sm transition-colors hover:bg-zinc-100 ${
-                                idx === startActive ? "bg-zinc-100" : ""
-                              }`}
-                              style={{
-                                cursor: "pointer",
-                                backgroundColor: idx === startActive ? "#f4f4f5" : "transparent",
-                              }}
-                              onMouseDown={(e) => e.preventDefault()}
-                              onMouseEnter={() => setStartActive(idx)}
-                              onClick={() => handleSelectSuggestion("start", s)}
-                            >
-                              <div className="font-medium text-zinc-900">
-                                {s.name ?? s.address_line1 ?? s.formatted}
-                              </div>
-                              <div className="text-xs text-zinc-500">
-                                {s.address_line2 ?? s.formatted}
-                              </div>
-                            </button>
-                          ))}
-                      </div>
+                      {startLoading && <div className="px-3 py-2 text-xs text-zinc-500">Searching...</div>}
+                      {!startLoading && startError && <div className="px-3 py-2 text-xs text-red-600">{startError}</div>}
+                      {!startLoading && !startError && startSuggestions.length === 0 && (
+                        <div className="px-3 py-2 text-xs text-zinc-500">No results</div>
+                      )}
+                      {!startLoading &&
+                        startSuggestions.map((suggestion, index) => (
+                          <button
+                            key={`${suggestion.place_id ?? suggestion.formatted}-${index}`}
+                            type="button"
+                            className={cn(
+                              "block w-full px-3 py-2 text-left text-sm hover:bg-zinc-100",
+                              index === startActive && "bg-zinc-100"
+                            )}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onMouseEnter={() => setStartActive(index)}
+                            onClick={() => handleSelectSuggestion("start", suggestion)}
+                          >
+                            <div className="font-medium text-zinc-900">{suggestion.name ?? suggestion.address_line1 ?? suggestion.formatted}</div>
+                            <div className="text-xs text-zinc-500">{suggestion.address_line2 ?? suggestion.formatted}</div>
+                          </button>
+                        ))}
                     </div>,
                     document.body
                   )}
               </div>
               {startLocationError && <p className="text-xs text-red-600">{startLocationError}</p>}
             </div>
+
             <div className="space-y-2">
               <label className="text-sm font-medium">Destination</label>
               <div className="relative">
                 <input
                   ref={endInputRef}
-                  className="w-full rounded-md border px-3 py-2 text-sm"
+                  className="w-full rounded-xl border px-3 py-3 text-sm"
                   placeholder="e.g., Vaughan Metropolitan Centre"
                   value={endText}
-                  onChange={(e) => {
-                    setEndText(e.target.value)
+                  onChange={(event) => {
+                    setEndText(event.target.value)
                     setEnd(null)
+                    setRiderRoute(null)
                   }}
                   onFocus={() => setEndFocused(true)}
-                  onBlur={() => setTimeout(() => setEndFocused(false), 150)}
-                  onKeyDown={(e) => {
+                  onBlur={() => window.setTimeout(() => setEndFocused(false), 150)}
+                  onKeyDown={(event) => {
                     if (!endSuggestions.length) return
-                    if (e.key === "ArrowDown") {
-                      e.preventDefault()
-                      setEndActive((i) => Math.min(i + 1, endSuggestions.length - 1))
-                    } else if (e.key === "ArrowUp") {
-                      e.preventDefault()
-                      setEndActive((i) => Math.max(i - 1, 0))
-                    } else if (e.key === "Home") {
-                      e.preventDefault()
-                      setEndActive(0)
-                    } else if (e.key === "End") {
-                      e.preventDefault()
-                      setEndActive(endSuggestions.length - 1)
-                    } else if (e.key === "Enter") {
-                      e.preventDefault()
-                      const s = endSuggestions[endActive]
-                      if (s) handleSelectSuggestion("end", s)
-                    } else if (e.key === "Escape") {
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault()
+                      setEndActive((value) => Math.min(value + 1, endSuggestions.length - 1))
+                    } else if (event.key === "ArrowUp") {
+                      event.preventDefault()
+                      setEndActive((value) => Math.max(value - 1, 0))
+                    } else if (event.key === "Enter") {
+                      event.preventDefault()
+                      const suggestion = endSuggestions[endActive]
+                      if (suggestion) handleSelectSuggestion("end", suggestion)
+                    } else if (event.key === "Escape") {
                       setEndSuggestions([])
                     }
                   }}
@@ -729,57 +820,37 @@ export default function FindRidePage() {
                   endDropdownRect &&
                   createPortal(
                     <div
-                      className="rounded-md border shadow-2xl ring-1 ring-black/10"
+                      className="rounded-xl border bg-white shadow-2xl"
                       style={{
                         position: "fixed",
                         top: endDropdownRect.bottom + 4,
                         left: endDropdownRect.left,
                         width: endDropdownRect.width,
                         zIndex: 2147483647,
-                        pointerEvents: "auto",
-                        isolation: "isolate",
-                        backgroundColor: "#ffffff",
                       }}
                     >
-                      <div
-                        className="absolute inset-0 bg-white"
-                        style={{ pointerEvents: "none", backgroundColor: "#ffffff" }}
-                      />
-                      <div className="relative z-10">
-                        {endLoading && (
-                          <div className="px-3 py-2 text-xs text-zinc-500">Searching…</div>
-                        )}
-                        {!endLoading && endError && (
-                          <div className="px-3 py-2 text-xs text-red-600">{endError}</div>
-                        )}
-                        {!endLoading && endSuggestions.length === 0 && (
-                          <div className="px-3 py-2 text-xs text-zinc-500">No results</div>
-                        )}
-                        {!endLoading &&
-                          endSuggestions.map((s, idx) => (
-                            <button
-                              key={`${s.place_id ?? s.formatted}-${idx}`}
-                              type="button"
-                              className={`w-full text-left px-3 py-2 text-sm transition-colors hover:bg-zinc-100 ${
-                                idx === endActive ? "bg-zinc-100" : ""
-                              }`}
-                              style={{
-                                cursor: "pointer",
-                                backgroundColor: idx === endActive ? "#f4f4f5" : "transparent",
-                              }}
-                              onMouseDown={(e) => e.preventDefault()}
-                              onMouseEnter={() => setEndActive(idx)}
-                              onClick={() => handleSelectSuggestion("end", s)}
-                            >
-                              <div className="font-medium text-zinc-900">
-                                {s.name ?? s.address_line1 ?? s.formatted}
-                              </div>
-                              <div className="text-xs text-zinc-500">
-                                {s.address_line2 ?? s.formatted}
-                              </div>
-                            </button>
-                          ))}
-                      </div>
+                      {endLoading && <div className="px-3 py-2 text-xs text-zinc-500">Searching...</div>}
+                      {!endLoading && endError && <div className="px-3 py-2 text-xs text-red-600">{endError}</div>}
+                      {!endLoading && !endError && endSuggestions.length === 0 && (
+                        <div className="px-3 py-2 text-xs text-zinc-500">No results</div>
+                      )}
+                      {!endLoading &&
+                        endSuggestions.map((suggestion, index) => (
+                          <button
+                            key={`${suggestion.place_id ?? suggestion.formatted}-${index}`}
+                            type="button"
+                            className={cn(
+                              "block w-full px-3 py-2 text-left text-sm hover:bg-zinc-100",
+                              index === endActive && "bg-zinc-100"
+                            )}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onMouseEnter={() => setEndActive(index)}
+                            onClick={() => handleSelectSuggestion("end", suggestion)}
+                          >
+                            <div className="font-medium text-zinc-900">{suggestion.name ?? suggestion.address_line1 ?? suggestion.formatted}</div>
+                            <div className="text-xs text-zinc-500">{suggestion.address_line2 ?? suggestion.formatted}</div>
+                          </button>
+                        ))}
                     </div>,
                     document.body
                   )}
@@ -787,13 +858,9 @@ export default function FindRidePage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <Button onClick={handleSearch} disabled={loading || !startText || !endText}>
-              {loading ? "Searching..." : "Search"}
-            </Button>
-
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-center gap-3">
-              <div className="text-sm text-zinc-700 whitespace-nowrap">Max pickup/dropoff gap</div>
+              <div className="text-sm text-muted-foreground">Max pickup/dropoff gap</div>
               <div className="w-56">
                 <input
                   type="range"
@@ -801,271 +868,256 @@ export default function FindRidePage() {
                   max={25}
                   step={1}
                   value={maxKm}
-                  onChange={(e) => setMaxKm(Number(e.target.value))}
+                  onChange={(event) => setMaxKm(Number(event.target.value))}
                   className="w-full"
                 />
-                <div className="text-xs text-zinc-600">{maxKm} km</div>
+                <div className="text-xs text-muted-foreground">{maxKm} km</div>
               </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={() => setShowPreferences((value) => !value)}>
+                <Filter className="mr-2 h-4 w-4" />
+                {showPreferences ? "Hide advanced overrides" : "Advanced overrides"}
+              </Button>
+              <Button type="button" variant="outline" onClick={() => setShowMap((value) => !value)}>
+                <MapPin className="mr-2 h-4 w-4" />
+                {showMap ? "Hide map" : "Show map"}
+              </Button>
+              <Button type="button" variant="outline" onClick={handleSaveCurrentRoute} disabled={savingRoute || !start || !end}>
+                {savingRoute ? "Saving..." : "Save route"}
+              </Button>
+              <Button onClick={handleSearch} disabled={loading || !startText || !endText}>
+                {loading ? "Searching..." : "Search scheduled rides"}
+              </Button>
             </div>
           </div>
 
           {error && <div className="text-sm text-red-600">{error}</div>}
+          {densityHint && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-100">
+              {densityHint}
+            </div>
+          )}
         </CardContent>
       </Card>
 
-      {showResults && (
-        <>
-          <Card>
-          <CardContent className="p-4 space-y-4">
-            <div className="relative z-0 h-[380px] w-full overflow-hidden rounded-xl border">
-              <MapUI
-                riderStart={start!}
-                riderEnd={end!}
-                riderRoute={riderRoute!}
-                selectedDriverRoute={selectedDriverRoute}
-                selectedDriverKey={selectedTripId}
-                selectedDriverStart={selectedDriverStart}
-                selectedDriverEnd={selectedDriverEnd}
-              />
+      {showPreferences && (
+        <div ref={preferencesPanelRef}>
+          <div className="mb-3 text-sm text-muted-foreground">
+            Your profile defaults are already applied. Use these only when you want a one-off override.
+          </div>
+          <RidePreferencesPanel mode="rider" preferences={riderPreferences} onChange={setRiderPreferences} />
+        </div>
+      )}
+
+      {showMap && (pickupLocation || destinationLocation || mapRoutes.length > 0) && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-semibold">Route comparison</h2>
+              <p className="text-sm text-muted-foreground">
+                The highlighted route is the strongest current match based on score and preference fit.
+              </p>
             </div>
+            {hasSearched && (
+              <Badge variant="secondary">
+                Threshold {preferenceMinPercent}%
+              </Badge>
+            )}
+          </div>
+          <MapView
+            pickup={pickupLocation}
+            destination={destinationLocation}
+            routes={mapRoutes}
+            selectedRouteId={selectedRouteId}
+            onRouteSelect={(routeId) => {
+              setSelectedTripId(routeId)
+              document.getElementById(`ride-${routeId}`)?.scrollIntoView({ behavior: "smooth", block: "center" })
+            }}
+            className="h-[24rem] rounded-2xl"
+          />
+        </section>
+      )}
 
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold">Top matches</h2>
-                <div className="text-xs text-zinc-600">
-                  Showing {Math.min(visibleMatches.length, filteredMatches.length)} of {filteredMatches.length}
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                {visibleMatches.length === 0 && (
-                  <div className="text-sm text-zinc-600">
-                    No matches found with your required settings. Try widening your time window or removing required constraints.
-                  </div>
-                )}
-
-                {visibleMatches.map((m) => {
-                  const selected = selectedTripId === m.trip.id
-                  const rating = m.trip.driver_rating ?? 0
-                  const dStart =
-                    typeof m.dStartM === "number"
-                      ? m.dStartM
-                      : start && typeof m.trip.start_lat === "number" && typeof m.trip.start_lng === "number"
-                      ? haversineMeters(start.lat, start.lng, m.trip.start_lat, m.trip.start_lng)
-                      : null
-                  const dEnd =
-                    typeof m.dEndM === "number"
-                      ? m.dEndM
-                      : end && typeof m.trip.end_lat === "number" && typeof m.trip.end_lng === "number"
-                      ? haversineMeters(end.lat, end.lng, m.trip.end_lat, m.trip.end_lng)
-                      : null
-                  const prefPercent = m.trip.preference_match_percent ?? 100
-
-                  return (
-                    <button
-                      key={m.trip.id}
-                      onClick={() => setSelectedTripId(m.trip.id)}
-                      className={`w-full text-left rounded-lg border p-3 transition ${
-                        selected ? "border-black/40 bg-black/[0.03]" : "hover:bg-black/[0.02]"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <div className="font-medium">{m.trip.driver_name}</div>
-                          <div className="text-xs text-zinc-600">
-                            {m.trip.start_label ?? "Start"} → {m.trip.end_label ?? "Destination"}
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <div className="text-sm font-semibold">{rating.toFixed(1)}★</div>
-                          <div className="text-xs text-zinc-600">Score {m.score}</div>
-                        </div>
-                      </div>
-
-                      <div className="mt-2 grid grid-cols-3 gap-2 text-xs text-zinc-700">
-                        <div>Pickup gap: {dStart ? (dStart / 1000).toFixed(1) : "-"} km</div>
-                        <div>Dropoff gap: {dEnd ? (dEnd / 1000).toFixed(1) : "-"} km</div>
-                        <div>Prefs: {prefPercent}%</div>
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
-
-              {filteredMatches.length > visibleCount && (
-                <>
-                  <Button variant="outline" onClick={() => setVisibleCount((c) => c + 3)}>
-                    Show more
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="lg"
-                    onClick={() => setShowPreferences(!showPreferences)}
-                    className="w-full sm:w-auto bg-transparent"
-                  >
-                    <Filter className="h-4 w-4 mr-2" />
-                    {showPreferences ? "Hide Preferences" : "Ride Preferences"}
-                  </Button>
-                </>
-              )}
+      <section className="space-y-4">
+        {hasSearched && (
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm text-muted-foreground">
+                {filteredMatches.length} ride{filteredMatches.length === 1 ? "" : "s"} found
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Results are ranked by route overlap, detour distance, and preference alignment.
+              </p>
             </div>
-          </CardContent>
-          </Card>
-
-        {/* Preferences Panel */}
-        {showPreferences && (
-          <div ref={preferencesPanelRef} className="mb-8 animate-in slide-in-from-top-2 fade-in duration-300">
-            <RidePreferencesPanel
-              mode="rider"
-              preferences={riderPreferences}
-              onChange={setRiderPreferences}
-            />
+            <Button variant="outline" size="sm" onClick={handleOpenFilters}>
+              <Filter className="mr-2 h-4 w-4" />
+              Filters
+            </Button>
           </div>
         )}
 
-        {/* Results */}
-        <div className="space-y-4">
-          {hasSearched && (
-            <>
-              <div className="flex items-center justify-between">
-                <p className="text-sm text-muted-foreground">
-                  {filteredMatches.length} ride{filteredMatches.length !== 1 ? "s" : ""} found
-                </p>
-                <Button variant="outline" size="sm" onClick={handleOpenFilters}>
-                  <Filter className="h-4 w-4 mr-2" />
-                  {showPreferences ? "Filters Open" : "Filters"}
-                </Button>
+        {hasSearched && filteredMatches.length === 0 && (
+          <Card className="border-dashed">
+            <CardContent className="flex flex-col items-center justify-center py-12">
+              <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                <Search className="h-6 w-6 text-muted-foreground" />
               </div>
-              <p className="text-xs text-muted-foreground">
-                Preference minimum threshold: {preferenceMinPercent}%
+              <h3 className="text-lg font-medium">No rides found</h3>
+              <p className="max-w-sm text-center text-sm text-muted-foreground">
+                Try widening the gap threshold or reducing strict preferences to surface more scheduled trips.
               </p>
-            </>
-          )}
+            </CardContent>
+          </Card>
+        )}
 
-          {hasSearched && filteredMatches.length === 0 && (
-            <Card className="border-dashed">
-              <CardContent className="flex flex-col items-center justify-center py-12">
-                <div className="h-12 w-12 rounded-full bg-muted flex items-center justify-center mb-4">
-                  <Search className="h-6 w-6 text-muted-foreground" />
-                </div>
-                <h3 className="text-lg font-medium text-foreground mb-2">No rides found</h3>
-                <p className="text-muted-foreground text-center text-sm max-w-sm">
-                  Try adjusting your search criteria or check back later for new rides
-                </p>
-              </CardContent>
-            </Card>
-          )}
+        {visibleMatches.map((match, index) => {
+          const driverName = match.trip.driver_name ?? "Driver"
+          const selected = selectedRouteId === match.trip.id
+          const prefPercent = match.trip.preference_match_percent ?? 100
+          const dStart =
+            typeof match.dStartM === "number"
+              ? match.dStartM
+              : start && typeof match.trip.start_lat === "number" && typeof match.trip.start_lng === "number"
+              ? haversineMeters(start.lat, start.lng, match.trip.start_lat, match.trip.start_lng)
+              : null
+          const dEnd =
+            typeof match.dEndM === "number"
+              ? match.dEndM
+              : end && typeof match.trip.end_lat === "number" && typeof match.trip.end_lng === "number"
+              ? haversineMeters(end.lat, end.lng, match.trip.end_lat, match.trip.end_lng)
+              : null
+          const mismatches = Array.isArray(match.trip.preference_mismatches) ? match.trip.preference_mismatches : []
+          const mismatchPrimary = mismatches[0] ? formatMismatchKey(mismatches[0]) : null
 
-          {filteredMatches.map((match) => {
-            const driverName = match.trip.driver_name ?? "Driver"
-            const detourKm =
-              typeof match.dStartM === "number" && typeof match.dEndM === "number"
-                ? ((match.dStartM + match.dEndM) / 1000).toFixed(1)
-                : "—"
-            const prefPercent = match.trip.preference_match_percent ?? 100
-            const mismatches = Array.isArray(match.trip.preference_mismatches)
-              ? match.trip.preference_mismatches
-              : []
-            const mismatchPrimary = mismatches[0] ? formatMismatchKey(mismatches[0]) : null
-
-            return (
-              <Card key={match.trip.id} className="border-border hover:border-primary/30 transition-colors">
-                <CardHeader className="pb-3">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center">
-                        <span className="text-primary font-semibold">{driverName.charAt(0)}</span>
-                      </div>
-                      <div>
-                        <p className="font-medium text-foreground">{driverName}</p>
-                        <p className="text-sm text-muted-foreground">Driver</p>
+          return (
+            <Card
+              key={match.trip.id}
+              id={`ride-${match.trip.id}`}
+              className={cn(
+                "overflow-hidden border-border transition-all hover:border-primary/30",
+                selected && "border-primary shadow-[0_0_0_1px_var(--color-primary)]"
+              )}
+            >
+              <CardHeader className="pb-3">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-lg font-semibold text-primary">
+                      {driverName.charAt(0)}
+                    </div>
+                    <div>
+                      <div className="font-medium">{driverName}</div>
+                      <div className="text-sm text-muted-foreground">
+                        {index === 0 ? "Best route right now" : "Alternate route"}
                       </div>
                     </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
                     <Badge variant="outline" className={getMatchScoreColor(match.score)}>
-                      {match.score} Match
+                      {match.score} match
                     </Badge>
+                    <Badge variant="secondary">{prefPercent}% preference fit</Badge>
                   </div>
-                </CardHeader>
-                <CardContent className="pb-3">
-                  <div className="space-y-3">
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4 pb-3">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div className="rounded-2xl border bg-muted/20 p-4">
                     <div className="flex items-start gap-3">
-                      <MapPin className="h-4 w-4 text-primary mt-0.5 shrink-0" />
+                      <MapPin className="mt-0.5 h-4 w-4 text-primary" />
                       <div>
-                        <p className="text-sm font-medium text-foreground">
-                          {match.trip.start_label ?? "Start"}
-                        </p>
-                        <p className="text-xs text-muted-foreground">Pickup area</p>
+                        <div className="text-sm font-medium">{match.trip.start_label ?? "Start"}</div>
+                        <div className="text-xs text-muted-foreground">Pickup area</div>
                       </div>
                     </div>
+                  </div>
+                  <div className="rounded-2xl border bg-muted/20 p-4">
                     <div className="flex items-start gap-3">
-                      <Navigation className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+                      <Navigation className="mt-0.5 h-4 w-4 text-muted-foreground" />
                       <div>
-                        <p className="text-sm font-medium text-foreground">
-                          {match.trip.end_label ?? "Destination"}
-                        </p>
-                        <p className="text-xs text-muted-foreground">Destination</p>
+                        <div className="text-sm font-medium">{match.trip.end_label ?? "Destination"}</div>
+                        <div className="text-xs text-muted-foreground">Drop-off area</div>
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-4 pt-2">
-                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <Clock className="h-4 w-4" />
-                        {match.trip.departure_time
-                          ? new Date(match.trip.departure_time).toLocaleString()
-                          : "Time TBD"}
-                      </div>
-                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <Users className="h-4 w-4" />
-                        {(match.trip.seats_left ?? match.trip.seats ?? 1)} seat
-                        {(match.trip.seats_left ?? match.trip.seats ?? 1) !== 1 ? "s" : ""} left
-                      </div>
-                      <div className="text-sm text-muted-foreground">~{detourKm} km detour</div>
-                      <div className="text-sm text-muted-foreground">Prefs: {prefPercent}%</div>
-                      {mismatchPrimary && (
-                        <div
-                          className="text-xs text-amber-700"
-                          title={
-                            mismatches.length > 1
-                              ? `Other mismatches: ${mismatches.slice(1).map(formatMismatchKey).join(", ")}`
-                              : undefined
-                          }
-                        >
-                          Mismatch: {mismatchPrimary}
-                        </div>
-                      )}
-                    </div>
-                    {match.trip.notes && (
-                      <p className="text-sm text-muted-foreground italic">&ldquo;{match.trip.notes}&rdquo;</p>
-                    )}
                   </div>
-                </CardContent>
-                <CardFooter className="pt-0">
-                  <div className="flex items-center justify-between w-full">
-                    <p className="text-sm font-medium text-foreground">
-                      Cost: <span className="text-muted-foreground font-normal">TBD</span>
-                    </p>
-                    <Button
-                      onClick={() => handleRequestRide(match)}
-                      disabled={(match.trip.seats_left ?? match.trip.seats ?? 1) <= 0}
-                    >
-                      {(match.trip.seats_left ?? match.trip.seats ?? 1) <= 0 ? "Full" : "Request Ride"}
-                    </Button>
-                  </div>
-                </CardFooter>
-              </Card>
-            )
-          })}
-        </div>
-        </>
-      )}
+                </div>
 
-      {/* Ride Request Modal */}
+                <div className="grid gap-3 text-sm text-muted-foreground md:grid-cols-4">
+                  <div className="flex items-center gap-2">
+                    <Clock className="h-4 w-4" />
+                    {match.trip.departure_time ? new Date(match.trip.departure_time).toLocaleString() : "Time TBD"}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Users className="h-4 w-4" />
+                    {(match.trip.seats_left ?? match.trip.seats ?? 1)} seat{(match.trip.seats_left ?? match.trip.seats ?? 1) === 1 ? "" : "s"} left
+                  </div>
+                  <div>Pickup gap: {dStart ? (dStart / 1000).toFixed(1) : "-"} km</div>
+                  <div>Dropoff gap: {dEnd ? (dEnd / 1000).toFixed(1) : "-"} km</div>
+                </div>
+
+                {match.summary && (
+                  <div className="rounded-2xl border bg-muted/20 px-4 py-3 text-sm text-foreground">
+                    {match.summary}
+                  </div>
+                )}
+
+                {Array.isArray(match.hard_requirements_met) && match.hard_requirements_met.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {match.hard_requirements_met.map((item) => (
+                      <Badge key={`${match.trip.id}-${item}`} variant="secondary">
+                        {item}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+
+                {mismatchPrimary && (
+                  <div className="text-xs text-amber-700">
+                    Primary mismatch: {mismatchPrimary}
+                  </div>
+                )}
+
+                {match.relaxedSoftPrefsUsed && match.relaxedSoftPrefsUsed.length > 0 && (
+                  <div className="text-xs text-muted-foreground">
+                    Some non-essential comfort preferences were relaxed to keep more route-viable matches available.
+                  </div>
+                )}
+
+                {match.trip.notes && (
+                  <p className="text-sm italic text-muted-foreground">&ldquo;{match.trip.notes}&rdquo;</p>
+                )}
+              </CardContent>
+              <CardFooter className="flex items-center justify-between gap-3 pt-0">
+                <Button variant="outline" onClick={() => setSelectedTripId(match.trip.id)}>
+                  Highlight route
+                </Button>
+                <Button
+                  onClick={() => handleRequestRide(match)}
+                  disabled={(match.trip.seats_left ?? match.trip.seats ?? 1) <= 0}
+                >
+                  {(match.trip.seats_left ?? match.trip.seats ?? 1) <= 0 ? "Full" : "Request ride"}
+                </Button>
+              </CardFooter>
+            </Card>
+          )
+        })}
+
+        {filteredMatches.length > visibleCount && (
+          <Button variant="outline" onClick={() => setVisibleCount((value) => value + 3)}>
+            Show more rides
+          </Button>
+        )}
+      </section>
+
       <RideRequestModal
         match={selectedMatch}
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onSubmitted={handleSearch}
+        riderPreferencesSnapshot={riderPreferences}
+        riderStart={start}
+        riderEnd={end}
       />
-   </div>
+    </div>
   )
 }

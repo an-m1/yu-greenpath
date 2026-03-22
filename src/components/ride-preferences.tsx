@@ -29,75 +29,13 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { cn } from "@/lib/utils"
+import {
+  defaultRidePreferences,
+  type RidePreferences,
+} from "@/lib/preferences-schema"
 
-// --- Preference Types ---
-
-export interface RidePreferences {
-  // Route & logistics
-  maxDetourKm: number
-  timeFlexibilityMin: number
-  // Sensory & comfort
-  noiseLevelPreference: number // 0 = silent, 100 = loud music ok
-  musicOk: boolean
-  scentFree: boolean
-  temperaturePreference: number // 0 = cold, 100 = warm
-  // Vehicle & space
-  luggageSpace: "none" | "small" | "medium" | "large"
-  vehicleSize: "compact" | "sedan" | "suv" | "van"
-  // Communication style
-  conversationLevel: number // 0 = silent, 100 = very chatty
-  // Language
-  languages: string[]
-  // Rules
-  smokingOk: boolean
-  petsOk: boolean
-  // Accessibility (opt-in)
-  wheelchairAccessible: boolean
-  mobilityAidSpace: boolean
-  // Safety & trust
-  verifiedOnly: boolean
-  sameGenderPreference: boolean
-  // New MVP hard/soft preference model (kept alongside existing fields)
-  quietRide: "prefer" | "neutral" | "avoid"
-  conversation: "prefer" | "neutral" | "avoid"
-  music: "prefer" | "neutral" | "avoid"
-  sameProgram: "prefer" | "neutral"
-  requireDriverGender: "female" | "male" | "nonbinary" | null
-  requireAccessibility: boolean
-  requirePetsAllowed: boolean
-  genderOnly: "female" | "male" | "nonbinary" | null
-  gender: "female" | "male" | "nonbinary" | "prefer_not"
-  program: string
-}
-
-export const defaultPreferences: RidePreferences = {
-  maxDetourKm: 5,
-  timeFlexibilityMin: 15,
-  noiseLevelPreference: 50,
-  musicOk: true,
-  scentFree: false,
-  temperaturePreference: 50,
-  luggageSpace: "small",
-  vehicleSize: "sedan",
-  conversationLevel: 50,
-  languages: ["English"],
-  smokingOk: false,
-  petsOk: false,
-  wheelchairAccessible: false,
-  mobilityAidSpace: false,
-  verifiedOnly: true,
-  sameGenderPreference: false,
-  quietRide: "neutral",
-  conversation: "neutral",
-  music: "neutral",
-  sameProgram: "neutral",
-  requireDriverGender: null,
-  requireAccessibility: false,
-  requirePetsAllowed: false,
-  genderOnly: null,
-  gender: "prefer_not",
-  program: "",
-}
+export type { RidePreferences }
+export const defaultPreferences = defaultRidePreferences
 
 // --- Chip Toggle ---
 
@@ -658,6 +596,25 @@ export function RidePreferencesPanel({
               onCheckedChange={(checked) => update({ verifiedOnly: checked })}
             />
           </div>
+          {mode === "rider" && (
+            <div className="space-y-3 rounded-lg border border-border p-3 bg-muted/30">
+              <Label className="text-sm font-medium text-foreground">Match strictness</Label>
+              <p className="text-xs text-muted-foreground">
+                Relaxed: when few trips match, we weight route/time higher so you still see options. Strict: never
+                down-rank comfort preferences for density.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {(["relaxed", "strict"] as const).map((v) => (
+                  <ChipToggle
+                    key={`strict-${v}`}
+                    label={v === "strict" ? "Strict" : "Relaxed"}
+                    selected={(preferences.matchStrictness ?? "relaxed") === v}
+                    onToggle={() => update({ matchStrictness: v })}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-muted-foreground" />

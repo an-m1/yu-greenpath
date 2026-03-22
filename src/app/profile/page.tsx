@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { User, Mail, Shield, Car, Star, Upload, CheckCircle, AlertCircle, Save } from "lucide-react"
+import { User, Mail, Shield, Car, Star, Upload, CheckCircle, AlertCircle, Save, Route as RouteIcon, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -9,7 +9,11 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Switch } from "@/components/ui/switch"
+import { safeGetBrowserSession } from "@/lib/browser-session"
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient"
+import { authedFetch } from "@/lib/authedFetch"
+import { RidePreferencesPanel, defaultPreferences, type RidePreferences } from "@/components/ride-preferences"
 
 export default function ProfilePage() {
   const [isLoading, setIsLoading] = useState(true)
@@ -28,12 +32,22 @@ export default function ProfilePage() {
   const [vehicleYear, setVehicleYear] = useState("")
   const [vehicleColor, setVehicleColor] = useState("")
   const [licensePlate, setLicensePlate] = useState("")
+  const [riderPrefs, setRiderPrefs] = useState<RidePreferences>(defaultPreferences)
+  const [driverPrefs, setDriverPrefs] = useState<RidePreferences>(defaultPreferences)
+  const [prefsLoading, setPrefsLoading] = useState(true)
+  const [autoAcceptDefault, setAutoAcceptDefault] = useState(false)
+  const [driverVerificationStatus, setDriverVerificationStatus] = useState<"none" | "pending" | "verified" | "rejected">("none")
+  const [verificationSkipped, setVerificationSkipped] = useState(false)
+  const [savedRoutes, setSavedRoutes] = useState<
+    Array<{ id: string; label: string; start_label?: string | null; end_label?: string | null }>
+  >([])
+  const [routesLoading, setRoutesLoading] = useState(true)
 
   useEffect(() => {
     const loadProfile = async () => {
       const supabase = createSupabaseBrowserClient()
-      const { data } = await supabase.auth.getSession()
-      const user = data.session?.user
+      const session = await safeGetBrowserSession(supabase, { silent: true })
+      const user = session?.user
       if (!user) {
         setIsLoading(false)
         return
@@ -61,6 +75,78 @@ export default function ProfilePage() {
     loadProfile()
   }, [])
 
+  useEffect(() => {
+    const loadPrefs = async () => {
+      try {
+        const res = await authedFetch("/api/profile")
+        const data = await res.json().catch(() => ({}))
+        if (data?.ok && data.profile) {
+          if (data.profile.rider_preferences) setRiderPrefs({ ...defaultPreferences, ...data.profile.rider_preferences })
+          if (data.profile.driver_preferences) setDriverPrefs({ ...defaultPreferences, ...data.profile.driver_preferences })
+          if (typeof data.profile.auto_accept_default === "boolean") setAutoAcceptDefault(data.profile.auto_accept_default)
+          if (data.profile.driver_verification_status) setDriverVerificationStatus(data.profile.driver_verification_status)
+          setVerificationSkipped(Boolean(data.profile.onboarding_driver_verification_skipped))
+          if (data.profile.vehicle_make) setVehicleMake(data.profile.vehicle_make)
+          if (data.profile.vehicle_model) setVehicleModel(data.profile.vehicle_model)
+          if (data.profile.vehicle_year) setVehicleYear(data.profile.vehicle_year)
+          if (data.profile.vehicle_color) setVehicleColor(data.profile.vehicle_color)
+          if (data.profile.license_plate) setLicensePlate(data.profile.license_plate)
+        }
+      } catch {
+        // profiles table may not exist yet
+      } finally {
+        setPrefsLoading(false)
+      }
+    }
+    void loadPrefs()
+  }, [])
+
+  useEffect(() => {
+    const loadSavedRoutes = async () => {
+      try {
+        const res = await authedFetch("/api/saved-routes")
+        const data = await res.json().catch(() => ({}))
+        if (res.ok && Array.isArray(data?.routes)) {
+          setSavedRoutes(
+            data.routes.map((route: { id: string; label?: string; start_label?: string | null; end_label?: string | null }) => ({
+              id: route.id,
+              label: route.label ?? "Saved route",
+              start_label: route.start_label ?? null,
+              end_label: route.end_label ?? null,
+            }))
+          )
+        }
+      } catch {
+        // ignore
+      } finally {
+        setRoutesLoading(false)
+      }
+    }
+    void loadSavedRoutes()
+  }, [])
+
+  const handleSavePreferences = async () => {
+    setIsSaving(true)
+    try {
+      const res = await authedFetch("/api/profile", {
+        method: "PATCH",
+        body: JSON.stringify({
+          rider_preferences: riderPrefs,
+          driver_preferences: driverPrefs,
+          auto_accept_default: autoAcceptDefault,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.ok) throw new Error(data?.error || "Failed to save preferences")
+      setShowSaveSuccess(true)
+      setTimeout(() => setShowSaveSuccess(false), 3000)
+    } catch {
+      setShowSaveSuccess(false)
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
   if (isLoading) {
     return (
       <div className="container mx-auto px-4 py-8">
@@ -75,25 +161,50 @@ export default function ProfilePage() {
 
   const handleSaveProfile = async () => {
     setIsSaving(true)
-    
-    const supabase = createSupabaseBrowserClient()
-    await supabase.auth.updateUser({
-      data: {
-        full_name: name.trim(),
-        phone: phone.trim() || null,
-        role: role || null,
-      },
-    })
-    
-    setIsSaving(false)
-    setShowSaveSuccess(true)
-    
-    setTimeout(() => setShowSaveSuccess(false), 3000)
+    try {
+      const supabase = createSupabaseBrowserClient()
+      await supabase.auth.updateUser({
+        data: {
+          full_name: name.trim(),
+          phone: phone.trim() || null,
+          role: role || null,
+        },
+      })
+
+      await authedFetch("/api/profile", {
+        method: "PATCH",
+        body: JSON.stringify({
+          vehicle_make: vehicleMake,
+          vehicle_model: vehicleModel,
+          vehicle_year: vehicleYear,
+          vehicle_color: vehicleColor,
+          license_plate: licensePlate,
+        }),
+      })
+
+      setShowSaveSuccess(true)
+      setTimeout(() => setShowSaveSuccess(false), 3000)
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   const handleUploadLicense = () => {
     // TODO: Implement file upload for driver's license
     console.log("[v0] Upload driver's license")
+  }
+
+  const handleDeleteSavedRoute = async (id: string) => {
+    try {
+      const res = await authedFetch(`/api/saved-routes?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.ok) throw new Error(data?.error || "Failed to delete route")
+      setSavedRoutes((current) => current.filter((route) => route.id !== id))
+    } catch {
+      // ignore
+    }
   }
 
   return (
@@ -165,9 +276,10 @@ export default function ProfilePage() {
 
         {/* Tabs for different settings */}
         <Tabs defaultValue="personal" className="space-y-6">
-          <TabsList className="grid w-full grid-cols-2">
+          <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="personal">Personal Info</TabsTrigger>
-            <TabsTrigger value="driver">Driver Verification</TabsTrigger>
+            <TabsTrigger value="preferences">Ride preferences</TabsTrigger>
+            <TabsTrigger value="driver">Driver</TabsTrigger>
           </TabsList>
 
           {/* Personal Info Tab */}
@@ -259,6 +371,87 @@ export default function ProfilePage() {
             </Card>
           </TabsContent>
 
+          <TabsContent value="preferences">
+            <div className="space-y-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-lg">Rider defaults</CardTitle>
+                  <CardDescription>Used when you search for rides (Find a Ride).</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {prefsLoading ? (
+                    <p className="text-sm text-muted-foreground">Loading…</p>
+                  ) : (
+                    <RidePreferencesPanel mode="rider" preferences={riderPrefs} onChange={setRiderPrefs} />
+                  )}
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-lg">Driver defaults</CardTitle>
+                  <CardDescription>Starting point when you post a trip.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {prefsLoading ? (
+                    <p className="text-sm text-muted-foreground">Loading…</p>
+                  ) : (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between rounded-lg border border-border p-4">
+                        <div>
+                          <p className="text-sm font-medium text-foreground">Auto-accept trip requests by default</p>
+                          <p className="text-xs text-muted-foreground">
+                            This becomes the default on new trips. You can still change it for a specific post.
+                          </p>
+                        </div>
+                        <Switch checked={autoAcceptDefault} onCheckedChange={setAutoAcceptDefault} />
+                      </div>
+                      <RidePreferencesPanel mode="driver" preferences={driverPrefs} onChange={setDriverPrefs} />
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-lg">Saved routes</CardTitle>
+                  <CardDescription>Reuse common commutes across Find a Ride and Post a Trip.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {routesLoading ? (
+                    <p className="text-sm text-muted-foreground">Loading routes…</p>
+                  ) : savedRoutes.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No saved routes yet. Save one from Find a Ride or Post a Trip after plotting a route.
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {savedRoutes.map((route) => (
+                        <div key={route.id} className="flex items-center justify-between rounded-lg border border-border p-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <RouteIcon className="h-4 w-4 text-muted-foreground" />
+                              <p className="text-sm font-medium text-foreground">{route.label}</p>
+                            </div>
+                            <p className="truncate text-xs text-muted-foreground">
+                              {route.start_label ?? "Start"} to {route.end_label ?? "Destination"}
+                            </p>
+                          </div>
+                          <Button variant="ghost" size="icon" onClick={() => void handleDeleteSavedRoute(route.id)}>
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+              <div className="flex justify-end">
+                <Button onClick={() => void handleSavePreferences()} disabled={isSaving || prefsLoading}>
+                  Save preferences
+                </Button>
+              </div>
+            </div>
+          </TabsContent>
+
           {/* Driver Verification Tab */}
           <TabsContent value="driver">
             <div className="space-y-6">
@@ -272,10 +465,15 @@ export default function ProfilePage() {
                         Verify your identity to post trips as a driver
                       </CardDescription>
                     </div>
-                    {false ? (
+                    {driverVerificationStatus === "verified" ? (
                       <Badge variant="outline" className="bg-green-50 text-green-700 border-green-200">
                         <CheckCircle className="h-3 w-3 mr-1" />
                         Verified
+                      </Badge>
+                    ) : driverVerificationStatus === "pending" ? (
+                      <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">
+                        <AlertCircle className="h-3 w-3 mr-1" />
+                        Pending Review
                       </Badge>
                     ) : (
                       <Badge variant="outline" className="bg-yellow-50 text-yellow-700 border-yellow-200">
@@ -286,6 +484,15 @@ export default function ProfilePage() {
                   </div>
                 </CardHeader>
                 <CardContent>
+                  <div className="mb-4 rounded-lg bg-muted p-3 text-sm text-muted-foreground">
+                    {driverVerificationStatus === "verified"
+                      ? "You are verified to drive on Green Path."
+                      : driverVerificationStatus === "pending"
+                        ? "Your verification was submitted and is awaiting review."
+                        : verificationSkipped
+                          ? "You skipped verification during onboarding. You can finish it any time."
+                          : "Verification helps riders trust recurring commuter matches and may be required before posting."}
+                  </div>
                   <div className="p-4 rounded-lg border-2 border-dashed border-border hover:border-primary/50 transition-colors cursor-pointer" onClick={handleUploadLicense}>
                     <div className="flex flex-col items-center justify-center py-6">
                       <div className="h-12 w-12 rounded-full bg-muted flex items-center justify-center mb-3">
