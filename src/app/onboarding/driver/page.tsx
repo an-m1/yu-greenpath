@@ -58,6 +58,10 @@ export default function DriverOnboardingPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          <div className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
+            This setup reduces repeated input later. Your vehicle details and driver defaults carry into Post a Trip,
+            and verification status stays visible in Profile.
+          </div>
           <div className="rounded-lg border p-3 flex gap-2 text-sm text-muted-foreground">
             <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" />
             <span>

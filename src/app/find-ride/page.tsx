@@ -243,7 +243,21 @@ export default function FindRidePage() {
 
   const mapRoutes = useMemo<Route[]>(() => {
     const riderBase = riderRoute ? lineStringToPoints(riderRoute) : []
-    return filteredMatches.map((match, index) => {
+    const searchRoute =
+      riderBase.length > 1
+        ? [
+            {
+              id: "search-route",
+              points: riderBase,
+              color: "#2563eb",
+              isOptimal: filteredMatches.length === 0,
+              duration: "Fastest route",
+              trafficLevel: "low" as const,
+            },
+          ]
+        : []
+
+    const matchedRoutes = filteredMatches.map((match, index) => {
       const geometry = isLineString(match.trip.route_geojson) ? lineStringToPoints(match.trip.route_geojson) : riderBase
       const points =
         geometry.length > 1
@@ -270,16 +284,21 @@ export default function FindRidePage() {
         id: match.trip.id,
         points,
         isOptimal: index === 0,
+        color: index === 0 ? "#2563eb" : undefined,
         duration: match.trip.departure_time
           ? new Date(match.trip.departure_time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
           : "Time TBD",
         distance: detourKm,
-        trafficLevel: match.score >= 75 ? "low" : match.score >= 50 ? "moderate" : "heavy",
+        trafficLevel: (match.score >= 75 ? "low" : match.score >= 50 ? "moderate" : "heavy") as
+          | "low"
+          | "moderate"
+          | "heavy",
       }
     })
+    return [...searchRoute, ...matchedRoutes]
   }, [destinationLocation, filteredMatches, pickupLocation, riderRoute])
 
-  const selectedRouteId = selectedTripId ?? mapRoutes[0]?.id ?? ""
+  const selectedRouteId = selectedTripId ?? filteredMatches[0]?.trip.id ?? mapRoutes[0]?.id ?? ""
 
   useEffect(() => {
     setMounted(true)
@@ -655,8 +674,10 @@ export default function FindRidePage() {
   }
 
   return (
-    <div className="container mx-auto max-w-5xl space-y-6 px-4 py-8">
-      <section className="space-y-2">
+    <div className="app-page-shell">
+      <div className="app-page-inner">
+      <section className="app-page-hero">
+        <div className="app-page-hero-copy">
         <Badge variant="secondary" className="rounded-full px-3 py-1 text-xs uppercase tracking-[0.2em]">
           Scheduled Matching
         </Badge>
@@ -664,9 +685,10 @@ export default function FindRidePage() {
         <p className="max-w-2xl text-sm text-muted-foreground">
           Search scheduled trips, compare route quality on the embedded map, and request the best option without extra header clutter.
         </p>
+        </div>
       </section>
 
-      <Card className="border-border shadow-sm">
+      <Card className="app-page-panel">
         <CardContent className="space-y-4 p-5">
           {savedRoutesFull.length > 0 && (
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
@@ -700,7 +722,7 @@ export default function FindRidePage() {
               <div className="relative">
                 <input
                   ref={startInputRef}
-                  className="w-full rounded-xl border px-3 py-3 pr-28 text-sm"
+                  className="app-input w-full border px-3 py-3 pr-28 text-sm"
                   placeholder="e.g., York University Keele Campus"
                   value={startText}
                   onChange={(event) => {
@@ -787,7 +809,7 @@ export default function FindRidePage() {
               <div className="relative">
                 <input
                   ref={endInputRef}
-                  className="w-full rounded-xl border px-3 py-3 text-sm"
+                  className="app-input w-full border px-3 py-3 text-sm"
                   placeholder="e.g., Vaughan Metropolitan Centre"
                   value={endText}
                   onChange={(event) => {
@@ -943,7 +965,7 @@ export default function FindRidePage() {
         {hasSearched && (
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm text-muted-foreground">
+              <p className="text-sm font-medium text-foreground">
                 {filteredMatches.length} ride{filteredMatches.length === 1 ? "" : "s"} found
               </p>
               <p className="text-xs text-muted-foreground">
@@ -1006,17 +1028,17 @@ export default function FindRidePage() {
                       {driverName.charAt(0)}
                     </div>
                     <div>
-                      <div className="font-medium">{driverName}</div>
-                      <div className="text-sm text-muted-foreground">
+                      <div className="text-base font-semibold text-foreground">{driverName}</div>
+                      <div className="text-xs text-muted-foreground">
                         {index === 0 ? "Best route right now" : "Alternate route"}
                       </div>
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <Badge variant="outline" className={getMatchScoreColor(match.score)}>
+                    <Badge variant="outline" className={cn("rounded-full px-3 py-1", getMatchScoreColor(match.score))}>
                       {match.score} match
                     </Badge>
-                    <Badge variant="secondary">{prefPercent}% preference fit</Badge>
+                    <Badge variant="secondary" className="rounded-full px-3 py-1">{prefPercent}% preference fit</Badge>
                   </div>
                 </div>
               </CardHeader>
@@ -1118,6 +1140,7 @@ export default function FindRidePage() {
         riderStart={start}
         riderEnd={end}
       />
+      </div>
     </div>
   )
 }

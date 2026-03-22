@@ -627,7 +627,7 @@ export default function PostTripPage() {
 
   if (isSuccess) {
     return (
-      <div className="container mx-auto px-4 py-8">
+      <div className="app-page-shell">
         <div className="mx-auto max-w-xl">
           <Card className="shadow-sm">
             <CardContent className="flex flex-col items-center justify-center py-12">
@@ -655,7 +655,7 @@ export default function PostTripPage() {
 
   if (authChecked && role === "rider") {
     return (
-      <div className="container mx-auto px-4 py-8">
+      <div className="app-page-shell">
         <div className="mx-auto max-w-xl">
           <Card className="shadow-sm">
             <CardHeader>
@@ -680,9 +680,10 @@ export default function PostTripPage() {
   const postingBlocked = driverVerificationRequired && driverVerificationStatus !== "verified"
 
   return (
-    <div className="container mx-auto px-4 py-8">
-      <div className="mx-auto max-w-3xl space-y-6">
-        <section className="space-y-3 text-center">
+    <div className="app-page-shell">
+      <div className="app-page-inner-narrow">
+        <section className="app-page-hero text-center">
+          <div className="app-page-hero-copy">
           <CardTitle className="text-3xl">Post a trip with a route riders can trust.</CardTitle>
           <p className="mx-auto max-w-2xl text-sm text-muted-foreground">
             Keep the form centered, preview the route, and publish only the information riders actually need.
@@ -700,10 +701,11 @@ export default function PostTripPage() {
                       : "Driver verification has not been completed yet."}
             </div>
           )}
+          </div>
         </section>
 
         <div className="flex justify-center">
-          <Card className="shadow-sm">
+          <Card className="app-page-panel w-full">
             <CardHeader>
               <CardTitle>Trip Details</CardTitle>
               <CardDescription>Fill in the trip, preview the route, then publish it.</CardDescription>
@@ -745,7 +747,7 @@ export default function PostTripPage() {
                             setStartSuggestions([])
                           }
                         }}
-                        className={cn("pl-10", errors.startArea && "border-destructive")}
+                        className={cn("app-input pl-10", errors.startArea && "border-destructive")}
                       />
                     </div>
                     {errors.startArea && <p className="text-sm text-destructive">{errors.startArea}</p>}
@@ -784,7 +786,7 @@ export default function PostTripPage() {
                             setEndSuggestions([])
                           }
                         }}
-                        className={cn("pl-10", errors.destination && "border-destructive")}
+                        className={cn("app-input pl-10", errors.destination && "border-destructive")}
                       />
                     </div>
                     {errors.destination && <p className="text-sm text-destructive">{errors.destination}</p>}
@@ -865,7 +867,7 @@ export default function PostTripPage() {
                   <Label htmlFor="date">Date *</Label>
                   <div className="relative">
                     <Calendar className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input id="date" type="date" value={date} onChange={(event) => setDate(event.target.value)} className={cn("pl-10", errors.date && "border-destructive")} />
+                    <Input id="date" type="date" value={date} onChange={(event) => setDate(event.target.value)} className={cn("app-input pl-10", errors.date && "border-destructive")} />
                   </div>
                   {errors.date && <p className="text-sm text-destructive">{errors.date}</p>}
                 </div>
@@ -875,7 +877,7 @@ export default function PostTripPage() {
                     <Label htmlFor="timeFrom">Departure From *</Label>
                     <div className="relative">
                       <Clock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                      <Input id="timeFrom" type="time" value={timeFrom} onChange={(event) => setTimeFrom(event.target.value)} className={cn("pl-10", errors.timeFrom && "border-destructive")} />
+                      <Input id="timeFrom" type="time" value={timeFrom} onChange={(event) => setTimeFrom(event.target.value)} className={cn("app-input pl-10", errors.timeFrom && "border-destructive")} />
                     </div>
                     {errors.timeFrom && <p className="text-sm text-destructive">{errors.timeFrom}</p>}
                   </div>
@@ -883,7 +885,7 @@ export default function PostTripPage() {
                     <Label htmlFor="timeTo">Departure To *</Label>
                     <div className="relative">
                       <Clock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                      <Input id="timeTo" type="time" value={timeTo} onChange={(event) => setTimeTo(event.target.value)} className={cn("pl-10", errors.timeTo && "border-destructive")} />
+                      <Input id="timeTo" type="time" value={timeTo} onChange={(event) => setTimeTo(event.target.value)} className={cn("app-input pl-10", errors.timeTo && "border-destructive")} />
                     </div>
                     {errors.timeTo && <p className="text-sm text-destructive">{errors.timeTo}</p>}
                   </div>
@@ -910,14 +912,14 @@ export default function PostTripPage() {
                   <Label htmlFor="cost">Cost per Rider</Label>
                   <div className="relative">
                     <DollarSign className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input id="cost" type="number" min="0" step="0.5" placeholder="0.00" value={costPerRider} onChange={(event) => setCostPerRider(event.target.value)} className={cn("pl-10", errors.costPerRider && "border-destructive")} />
+                    <Input id="cost" type="number" min="0" step="0.5" placeholder="0.00" value={costPerRider} onChange={(event) => setCostPerRider(event.target.value)} className={cn("app-input pl-10", errors.costPerRider && "border-destructive")} />
                   </div>
                   {errors.costPerRider && <p className="text-sm text-destructive">{errors.costPerRider}</p>}
                 </div>
 
                 <div className="space-y-2">
                   <Label htmlFor="maxGapKm">Max Gap (km) *</Label>
-                  <Input id="maxGapKm" type="number" min="1" max="50" value={maxGapKm} onChange={(event) => setMaxGapKm(event.target.value)} className={errors.maxGapKm ? "border-destructive" : ""} />
+                  <Input id="maxGapKm" type="number" min="1" max="50" value={maxGapKm} onChange={(event) => setMaxGapKm(event.target.value)} className={cn("app-input", errors.maxGapKm && "border-destructive")} />
                   {errors.maxGapKm && <p className="text-sm text-destructive">{errors.maxGapKm}</p>}
                 </div>
 

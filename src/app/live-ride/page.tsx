@@ -232,9 +232,10 @@ export default function LiveRidePage() {
   const mapRoute = useMemo(() => routePath, [routePath])
 
   return (
-    <div className="container mx-auto max-w-4xl space-y-6 px-4 py-8">
-      <section className="rounded-2xl border border-border bg-muted/30 p-6 shadow-sm">
-        <div className="space-y-3">
+    <div className="app-page-shell">
+      <div className="app-page-inner">
+      <section className="app-page-hero">
+        <div className="app-page-hero-copy">
           <Badge variant="secondary" className="rounded-full px-3 py-1 text-xs uppercase tracking-[0.2em]">
             Live Requests
           </Badge>
@@ -243,7 +244,7 @@ export default function LiveRidePage() {
         </div>
       </section>
 
-      <Card className="border-border shadow-sm">
+      <Card className="app-page-panel">
         <CardContent className="space-y-5 p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex rounded-full border bg-muted/40 p-1">
@@ -287,22 +288,22 @@ export default function LiveRidePage() {
               <Label htmlFor="pickup">Pickup / current location</Label>
               <div className="relative">
                 <LocateFixed className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input id="pickup" value={pickup} onChange={(event) => setPickup(event.target.value)} className="pl-10" />
+                <Input id="pickup" value={pickup} onChange={(event) => setPickup(event.target.value)} className="app-input pl-10" />
               </div>
             </div>
             <div className="space-y-2">
               <Label htmlFor="destination">Destination</Label>
               <div className="relative">
                 <Navigation className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input id="destination" value={destination} onChange={(event) => setDestination(event.target.value)} className="pl-10" />
+                <Input id="destination" value={destination} onChange={(event) => setDestination(event.target.value)} className="app-input pl-10" />
               </div>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <Badge variant="secondary">{matches.length} nearby</Badge>
-            {requestSentTo && <Badge variant="secondary">Tracking {requestSentTo.name}</Badge>}
-            <Badge variant="secondary">
+            <Badge variant="secondary" className="rounded-full px-3 py-1">{matches.length} nearby</Badge>
+            {requestSentTo && <Badge variant="secondary" className="rounded-full px-3 py-1">Tracking {requestSentTo.name}</Badge>}
+            <Badge variant="secondary" className="rounded-full px-3 py-1">
               <RouteIcon className="mr-1 h-3 w-3" />
               Fastest route
             </Badge>
@@ -373,10 +374,10 @@ export default function LiveRidePage() {
                         </div>
                         <div>
                           <CardTitle className="text-xl">{user.name}</CardTitle>
-                          <p className="text-sm text-muted-foreground">{user.rating.toFixed(1)} rating</p>
+                          <p className="text-xs text-muted-foreground">{user.rating.toFixed(1)} rating</p>
                         </div>
                       </div>
-                      {isTracking && <Badge>Tracking</Badge>}
+                      {isTracking && <Badge className="rounded-full px-3 py-1">Tracking</Badge>}
                     </div>
 
                     <div className="grid gap-3 md:grid-cols-2">
@@ -391,18 +392,18 @@ export default function LiveRidePage() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="secondary" className="justify-center text-center">
+                      <Badge variant="secondary" className="justify-center rounded-full px-3 py-1 text-center">
                         <Clock className="mr-1 h-3 w-3" />
                         {user.eta}
                       </Badge>
-                      <Badge variant="secondary" className="justify-center text-center">
+                      <Badge variant="secondary" className="justify-center rounded-full px-3 py-1 text-center">
                         <Users className="mr-1 h-3 w-3" />
                         {user.seats} seat{user.seats === 1 ? "" : "s"}
                       </Badge>
-                      <Badge variant="secondary" className="justify-center text-center">
+                      <Badge variant="secondary" className="justify-center rounded-full px-3 py-1 text-center">
                         {user.distanceKm.toFixed(1)} km away
                       </Badge>
-                      <Badge variant="outline" className="justify-center text-center">
+                      <Badge variant="outline" className="justify-center rounded-full px-3 py-1 text-center">
                         {user.overlapPercent}% match
                       </Badge>
                     </div>
@@ -449,6 +450,7 @@ export default function LiveRidePage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      </div>
     </div>
   )
 }

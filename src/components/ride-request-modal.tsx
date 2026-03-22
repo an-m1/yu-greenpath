@@ -18,11 +18,14 @@ interface MatchTrip {
   seats_left?: number
   notes?: string | null
   driver_name?: string
+  preference_match_percent?: number
 }
 
 interface MatchResult {
   score: number
   trip: MatchTrip
+  summary?: string
+  hard_requirements_met?: string[]
 }
 
 interface RideRequestModalProps {
@@ -111,6 +114,7 @@ export function RideRequestModal({
   const pickupLabel = match.trip.start_label ?? "Start"
   const destinationLabel = match.trip.end_label ?? "Destination"
   const seats = Math.max(0, match.trip.seats_left ?? match.trip.seats ?? 1)
+  const preferenceFit = typeof match.trip.preference_match_percent === "number" ? match.trip.preference_match_percent : null
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -178,7 +182,29 @@ export function RideRequestModal({
                     {seats} seat{seats !== 1 ? "s" : ""} left
                   </span>
                 </div>
+                {preferenceFit !== null && (
+                  <div className="flex items-center gap-2">
+                    <User className="h-4 w-4 text-muted-foreground" />
+                    <span className="text-sm text-foreground">{preferenceFit}% preference fit</span>
+                  </div>
+                )}
               </div>
+
+              {match.summary && (
+                <div className="rounded-lg border bg-muted/30 p-3 text-sm text-foreground">
+                  {match.summary}
+                </div>
+              )}
+
+              {Array.isArray(match.hard_requirements_met) && match.hard_requirements_met.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {match.hard_requirements_met.map((item) => (
+                    <span key={item} className="rounded-full border bg-background px-3 py-1 text-xs text-muted-foreground">
+                      {item}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               <div className="space-y-2">
                 <Label htmlFor="passengerCount">Passenger count</Label>

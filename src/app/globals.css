@@ -125,6 +125,44 @@
   }
 }
 
+@layer components {
+  .app-page-shell {
+    @apply container mx-auto px-4 py-8;
+  }
+
+  .app-page-inner {
+    @apply mx-auto max-w-5xl space-y-6;
+  }
+
+  .app-page-inner-narrow {
+    @apply mx-auto max-w-3xl space-y-6;
+  }
+
+  .app-page-hero {
+    @apply rounded-2xl border border-border bg-muted/30 p-6 shadow-sm;
+  }
+
+  .app-page-hero-copy {
+    @apply space-y-3;
+  }
+
+  .app-page-panel {
+    @apply border-border shadow-sm;
+  }
+
+  .app-pill {
+    @apply inline-flex items-center rounded-full border border-border bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground;
+  }
+
+  .app-pill-outline {
+    @apply inline-flex items-center rounded-full border border-border bg-background px-3 py-1 text-xs font-medium text-muted-foreground;
+  }
+
+  .app-input {
+    @apply h-11 rounded-xl;
+  }
+}
+
 /* Keep map panes below fixed app chrome, dialogs, and prompts. */
 .leaflet-container {
   z-index: 0;

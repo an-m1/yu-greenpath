@@ -42,6 +42,7 @@ export default function ProfilePage() {
     Array<{ id: string; label: string; start_label?: string | null; end_label?: string | null }>
   >([])
   const [routesLoading, setRoutesLoading] = useState(true)
+  const [preferenceView, setPreferenceView] = useState<"rider" | "driver">("rider")
 
   useEffect(() => {
     const loadProfile = async () => {
@@ -125,6 +126,14 @@ export default function ProfilePage() {
     void loadSavedRoutes()
   }, [])
 
+  useEffect(() => {
+    if (role === "driver") {
+      setPreferenceView("driver")
+    } else {
+      setPreferenceView("rider")
+    }
+  }, [role])
+
   const handleSavePreferences = async () => {
     setIsSaving(true)
     try {
@@ -207,6 +216,10 @@ export default function ProfilePage() {
     }
   }
 
+  const showRiderPreferences = role === "rider" || role === "both" || role === ""
+  const showDriverPreferences = role === "driver" || role === "both"
+  const showDriverTab = role === "driver" || role === "both"
+
   return (
     <div className="container mx-auto px-4 py-8">
       <div className="max-w-2xl mx-auto">
@@ -245,6 +258,23 @@ export default function ProfilePage() {
             </div>
           </CardHeader>
           <CardContent>
+            <div className="mb-4 grid gap-3 sm:grid-cols-3">
+              <div className="rounded-lg border border-border p-3">
+                <p className="text-xs uppercase tracking-wide text-muted-foreground">Account role</p>
+                <p className="mt-1 text-sm font-medium capitalize text-foreground">{role || "Not set"}</p>
+              </div>
+              <div className="rounded-lg border border-border p-3">
+                <p className="text-xs uppercase tracking-wide text-muted-foreground">Driver verification</p>
+                <p className="mt-1 text-sm font-medium capitalize text-foreground">
+                  {driverVerificationStatus === "pending" ? "Pending review" : driverVerificationStatus}
+                </p>
+              </div>
+              <div className="rounded-lg border border-border p-3">
+                <p className="text-xs uppercase tracking-wide text-muted-foreground">Saved routes</p>
+                <p className="mt-1 text-sm font-medium text-foreground">{savedRoutes.length}</p>
+              </div>
+            </div>
+
             {/* Rating Summary */}
             <div className="flex items-center gap-6 p-4 rounded-lg bg-muted">
               <div className="flex items-center gap-2">
@@ -276,10 +306,10 @@ export default function ProfilePage() {
 
         {/* Tabs for different settings */}
         <Tabs defaultValue="personal" className="space-y-6">
-          <TabsList className="grid w-full grid-cols-3">
+          <TabsList className={`grid w-full ${showDriverTab ? "grid-cols-3" : "grid-cols-2"}`}>
             <TabsTrigger value="personal">Personal Info</TabsTrigger>
             <TabsTrigger value="preferences">Ride preferences</TabsTrigger>
-            <TabsTrigger value="driver">Driver</TabsTrigger>
+            {showDriverTab && <TabsTrigger value="driver">Driver</TabsTrigger>}
           </TabsList>
 
           {/* Personal Info Tab */}
@@ -373,43 +403,80 @@ export default function ProfilePage() {
 
           <TabsContent value="preferences">
             <div className="space-y-6">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-lg">Rider defaults</CardTitle>
-                  <CardDescription>Used when you search for rides (Find a Ride).</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  {prefsLoading ? (
-                    <p className="text-sm text-muted-foreground">Loading…</p>
-                  ) : (
-                    <RidePreferencesPanel mode="rider" preferences={riderPrefs} onChange={setRiderPrefs} />
-                  )}
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-lg">Driver defaults</CardTitle>
-                  <CardDescription>Starting point when you post a trip.</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  {prefsLoading ? (
-                    <p className="text-sm text-muted-foreground">Loading…</p>
-                  ) : (
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between rounded-lg border border-border p-4">
-                        <div>
-                          <p className="text-sm font-medium text-foreground">Auto-accept trip requests by default</p>
-                          <p className="text-xs text-muted-foreground">
-                            This becomes the default on new trips. You can still change it for a specific post.
-                          </p>
-                        </div>
-                        <Switch checked={autoAcceptDefault} onCheckedChange={setAutoAcceptDefault} />
+              {(showRiderPreferences || showDriverPreferences) && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-lg">Preference defaults</CardTitle>
+                    <CardDescription>
+                      Keep profile defaults concise. Open only the rider or driver set you want to edit.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    {showRiderPreferences && showDriverPreferences && (
+                      <div className="inline-flex rounded-full border bg-muted/40 p-1">
+                        <button
+                          type="button"
+                          onClick={() => setPreferenceView("rider")}
+                          className={`rounded-full px-4 py-2 text-sm font-medium transition ${
+                            preferenceView === "rider" ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground"
+                          }`}
+                        >
+                          Rider
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreferenceView("driver")}
+                          className={`rounded-full px-4 py-2 text-sm font-medium transition ${
+                            preferenceView === "driver" ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground"
+                          }`}
+                        >
+                          Driver
+                        </button>
                       </div>
-                      <RidePreferencesPanel mode="driver" preferences={driverPrefs} onChange={setDriverPrefs} />
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+                    )}
+
+                    {prefsLoading ? (
+                      <p className="text-sm text-muted-foreground">Loading…</p>
+                    ) : (
+                      <>
+                        {showRiderPreferences && preferenceView === "rider" && (
+                          <div className="space-y-3">
+                            <div>
+                              <p className="text-sm font-medium text-foreground">Rider defaults</p>
+                              <p className="text-xs text-muted-foreground">
+                                Used automatically when you search for rides in Schedule or Live.
+                              </p>
+                            </div>
+                            <RidePreferencesPanel mode="rider" preferences={riderPrefs} onChange={setRiderPrefs} />
+                          </div>
+                        )}
+
+                        {showDriverPreferences && preferenceView === "driver" && (
+                          <div className="space-y-4">
+                            <div>
+                              <p className="text-sm font-medium text-foreground">Driver defaults</p>
+                              <p className="text-xs text-muted-foreground">
+                                Starting point when you post or manage recurring trips.
+                              </p>
+                            </div>
+                            <div className="flex items-center justify-between rounded-lg border border-border p-4">
+                              <div>
+                                <p className="text-sm font-medium text-foreground">Auto-accept trip requests by default</p>
+                                <p className="text-xs text-muted-foreground">
+                                  This becomes the default on new trips. You can still change it for a specific post.
+                                </p>
+                              </div>
+                              <Switch checked={autoAcceptDefault} onCheckedChange={setAutoAcceptDefault} />
+                            </div>
+                            <RidePreferencesPanel mode="driver" preferences={driverPrefs} onChange={setDriverPrefs} />
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+
               <Card>
                 <CardHeader>
                   <CardTitle className="text-lg">Saved routes</CardTitle>
@@ -453,6 +520,7 @@ export default function ProfilePage() {
           </TabsContent>
 
           {/* Driver Verification Tab */}
+          {showDriverTab && (
           <TabsContent value="driver">
             <div className="space-y-6">
               {/* Verification Status */}
@@ -605,6 +673,7 @@ export default function ProfilePage() {
               </div>
             </div>
           </TabsContent>
+          )}
         </Tabs>
       </div>
     </div>

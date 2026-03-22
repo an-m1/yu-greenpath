@@ -14,6 +14,8 @@ import {
   XCircle,
   AlertCircle,
   Bell,
+  Route,
+  Sparkles,
 } from "lucide-react"
 import { authedFetch } from "@/lib/authedFetch"
 import { safeGetBrowserSession } from "@/lib/browser-session"
@@ -304,6 +306,20 @@ function mapApiNotification(n: unknown): NotificationItem | null {
     requestId: getString(item.request_id),
     createdAt: getString(item.created_at),
   }
+}
+
+function formatWeekdays(days?: number[]) {
+  if (!Array.isArray(days) || days.length === 0) return "No weekdays set"
+  const labelMap = new Map<number, string>([
+    [1, "Mon"],
+    [2, "Tue"],
+    [3, "Wed"],
+    [4, "Thu"],
+    [5, "Fri"],
+    [6, "Sat"],
+    [0, "Sun"],
+  ])
+  return days.map((day) => labelMap.get(day) ?? String(day)).join(", ")
 }
 
 function TripCard({
@@ -690,6 +706,19 @@ export default function MyTripsPage() {
     return items
   }, [driverTrips])
 
+  const driverTripSummary = useMemo(() => {
+    const open = driverTrips.filter((trip) => trip.status === "OPEN" || trip.status === "FULL").length
+    const recurring = driverTrips.filter((trip) => Boolean(trip.recurringTemplateId)).length
+    const autoAccept = driverTrips.filter((trip) => trip.autoAccept).length
+    return { open, recurring, autoAccept }
+  }, [driverTrips])
+
+  const riderTripSummary = useMemo(() => {
+    const pending = riderTrips.filter((trip) => trip.status === "PENDING").length
+    const accepted = riderTrips.filter((trip) => trip.status === "ACCEPTED").length
+    return { pending, accepted }
+  }, [riderTrips])
+
   const actionableNotifications = useMemo(() => {
     const items = [...notifications]
     const pendingByRequestId = new Map<string, { trip: Trip; rider: RiderRequest }>()
@@ -897,6 +926,36 @@ export default function MyTripsPage() {
           </TabsList>
 
           <TabsContent value="driver" className="space-y-4">
+            <div className="grid gap-3 md:grid-cols-3">
+              <Card>
+                <CardContent className="flex items-center gap-3 p-4">
+                  <Route className="h-5 w-5 text-primary" />
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">Active trips</p>
+                    <p className="text-2xl font-semibold text-foreground">{driverTripSummary.open}</p>
+                  </div>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardContent className="flex items-center gap-3 p-4">
+                  <Calendar className="h-5 w-5 text-primary" />
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">Recurring</p>
+                    <p className="text-2xl font-semibold text-foreground">{driverTripSummary.recurring}</p>
+                  </div>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardContent className="flex items-center gap-3 p-4">
+                  <Sparkles className="h-5 w-5 text-primary" />
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">Auto-accept</p>
+                    <p className="text-2xl font-semibold text-foreground">{driverTripSummary.autoAccept}</p>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+
             <Card className="border-dashed">
               <CardHeader className="pb-2">
                 <CardTitle className="text-base">Recurring series</CardTitle>
@@ -923,7 +982,7 @@ export default function MyTripsPage() {
                           <div className="text-sm font-medium text-foreground">{t.label ?? "Untitled"}</div>
                           <div className="text-xs text-muted-foreground">
                             {Array.isArray(t.days_of_week) && t.days_of_week.length > 0
-                              ? `Days: ${t.days_of_week.join(", ")}`
+                              ? `Days: ${formatWeekdays(t.days_of_week)}`
                               : "No weekdays set"}
                             {t.active === false ? " • inactive" : ""}
                           </div>
@@ -966,6 +1025,27 @@ export default function MyTripsPage() {
           </TabsContent>
 
           <TabsContent value="rider" className="space-y-4">
+            <div className="grid gap-3 md:grid-cols-2">
+              <Card>
+                <CardContent className="flex items-center gap-3 p-4">
+                  <Clock className="h-5 w-5 text-primary" />
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">Pending requests</p>
+                    <p className="text-2xl font-semibold text-foreground">{riderTripSummary.pending}</p>
+                  </div>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardContent className="flex items-center gap-3 p-4">
+                  <CheckCircle className="h-5 w-5 text-primary" />
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">Accepted rides</p>
+                    <p className="text-2xl font-semibold text-foreground">{riderTripSummary.accepted}</p>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+
             {loading ? (
               <Card>
                 <CardContent className="py-10 text-sm text-muted-foreground">Loading trips…</CardContent>

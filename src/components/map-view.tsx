@@ -107,13 +107,14 @@ const mockIncidents: TrafficIncident[] = [
 function SelectedRouteDetails({ route }: { route: Route }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
-      {route.isOptimal && <Badge className="bg-green-600 text-white">Optimal</Badge>}
-      {route.duration && <Badge variant="secondary">{route.duration}</Badge>}
-      {route.distance && <Badge variant="secondary">{route.distance}</Badge>}
+      {route.isOptimal && <Badge className="rounded-full bg-green-600 text-white">Optimal</Badge>}
+      {route.duration && <Badge variant="secondary" className="rounded-full px-3 py-1">{route.duration}</Badge>}
+      {route.distance && <Badge variant="secondary" className="rounded-full px-3 py-1">{route.distance}</Badge>}
       {route.trafficLevel && (
         <Badge
           variant="outline"
           className={cn(
+            "rounded-full px-3 py-1",
             route.trafficLevel === "low" && "border-blue-200 text-blue-700",
             route.trafficLevel === "moderate" && "border-amber-200 text-amber-700",
             route.trafficLevel === "heavy" && "border-red-200 text-red-700"
@@ -222,7 +223,7 @@ export function MapView({
               variant={showTraffic ? "default" : "outline"}
               size="sm"
               onClick={() => setShowTraffic((value) => !value)}
-              className="h-8 rounded-full"
+              className="h-8 rounded-full px-3"
             >
               <AlertTriangle className="mr-1 h-3.5 w-3.5" />
               Traffic
@@ -231,7 +232,7 @@ export function MapView({
               variant={showConstruction ? "default" : "outline"}
               size="sm"
               onClick={() => setShowConstruction((value) => !value)}
-              className="h-8 rounded-full"
+              className="h-8 rounded-full px-3"
             >
               <Construction className="mr-1 h-3.5 w-3.5" />
               Construction
@@ -242,9 +243,9 @@ export function MapView({
 
       <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-[500] flex items-end justify-between gap-3">
         <div className="pointer-events-auto flex flex-wrap gap-2">
-          {pickup && <Badge variant="secondary"><MapPin className="mr-1 h-3 w-3" />{pickup.label ?? "Pickup"}</Badge>}
-          {destination && <Badge variant="secondary"><Navigation className="mr-1 h-3 w-3" />{destination.label ?? "Destination"}</Badge>}
-          {driverLocation && <Badge variant="secondary"><Car className="mr-1 h-3 w-3" />{driverLocation.name}</Badge>}
+          {pickup && <Badge variant="secondary" className="rounded-full px-3 py-1"><MapPin className="mr-1 h-3 w-3" />{pickup.label ?? "Pickup"}</Badge>}
+          {destination && <Badge variant="secondary" className="rounded-full px-3 py-1"><Navigation className="mr-1 h-3 w-3" />{destination.label ?? "Destination"}</Badge>}
+          {driverLocation && <Badge variant="secondary" className="rounded-full px-3 py-1"><Car className="mr-1 h-3 w-3" />{driverLocation.name}</Badge>}
         </div>
         <Button
           variant="outline"
