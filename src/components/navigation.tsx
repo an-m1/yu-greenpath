@@ -1,5 +1,6 @@
 "use client"
 
+import Image from "next/image"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { Home, Search, PlusCircle, Calendar, User, Menu, X, Zap } from "lucide-react"
@@ -62,12 +63,12 @@ export function Navigation() {
       <div className="container mx-auto px-4">
         <div className="flex h-16 items-center justify-between">
           <Link href="/" className="flex items-center gap-2">
-            <img
-              src="/images/york-logo.png"
-              alt="Green Path"
-              width={36}
-              height={36}
-              className="rounded-full"
+            <Image
+              src="/images/luup-logo-2.png"
+              alt="Luup"
+              width={120}
+              height={48}
+              className="h-9 w-auto"
             />
             <span className="font-semibold text-lg text-foreground hidden sm:block">Green Path</span>
           </Link>

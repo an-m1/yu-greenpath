@@ -50,14 +50,14 @@ export default function HomePage() {
             <div className="text-center lg:text-left">
               <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-secondary text-secondary-foreground text-sm font-medium mb-6">
                 <Car className="h-4 w-4" />
-                York University Campus Carpool
+                York University Partnered Campus Carpool
               </div>
               <h1 className="text-4xl md:text-5xl lg:text-6xl font-bold tracking-tight text-foreground mb-6 text-balance">
                 Share the ride.{" "}
                 <span className="text-primary">Cut the commute.</span>
               </h1>
               <p className="text-lg md:text-xl text-muted-foreground mb-8 max-w-2xl text-pretty">
-                Green Path connects verified York University students and staff for shared rides 
+                Luup's Green Path connects verified York University students and staff for shared rides 
                 along similar routes. Save money, reduce emissions, and make your commute social.
               </p>
               <div className="flex flex-col sm:flex-row gap-4 justify-center lg:justify-start">
@@ -186,7 +186,7 @@ export default function HomePage() {
               Ready to share your commute?
             </h2>
             <p className="text-primary-foreground/80 text-lg mb-8">
-              Join the York University carpool community today and start saving on your daily commute.
+              Join the Luup carpool community today and start saving on your daily commute.
             </p>
             <div className="flex flex-col sm:flex-row gap-4 justify-center">
               <Button asChild size="lg" variant="secondary" className="text-base">
@@ -201,22 +201,71 @@ export default function HomePage() {
       </section>
 
       {/* Footer */}
-      <footer className="py-8 bg-background border-t border-border">
+      <footer className="py-6 bg-background border-t border-border">
         <div className="container mx-auto px-4">
-          <div className="flex flex-col md:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-sm">
-                YU
+          <div className="mx-auto grid max-w-4xl gap-4 md:grid-cols-[minmax(0,540px)_250px] md:justify-center md:items-center">
+            <div className="space-y-2 text-center md:text-left">
+              <div className="flex items-center justify-center gap-2 md:justify-start">
+                <Image
+                  src="/images/luup-logo-1.png"
+                  alt="Luup"
+                  width={80}
+                  height={32}
+                  className="h-8 w-auto"
+                />
+                <span className="font-semibold text-foreground">Green Path</span>
               </div>
-              <span className="font-semibold text-foreground">Green Path</span>
+              <p className="text-sm text-muted-foreground">
+                A York University campus carpool pilot project.{" "}
+                <Link href="/auth" className="text-primary hover:underline">
+                  Sign in
+                </Link>{" "}
+                to get started.
+              </p>
+              <p className="text-sm text-muted-foreground">
+                Find out more about{" "}
+                <a
+                  href="https://luupnow.com/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-primary hover:underline"
+                >
+                  Luup
+                </a>{" "}
+                at{" "}
+                <a
+                  href="https://luupnow.com/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-primary hover:underline"
+                >
+                  luupnow.com
+                </a>
+                .
+              </p>
             </div>
-            <p className="text-sm text-muted-foreground text-center md:text-right">
-              A York University campus carpool pilot project.{" "}
-              <Link href="/auth" className="text-primary hover:underline">
-                Sign in
-              </Link>{" "}
-              to get started.
-            </p>
+
+            <div className="mx-auto w-full max-w-[250px] rounded-2xl border border-border bg-muted/30 p-4 text-center md:mx-0">
+              <h3 className="text-lg font-semibold text-foreground">Get the Luup app</h3>
+              <p className="mt-0.5 text-sm text-muted-foreground">Scan to download</p>
+              <div className="mt-3 flex justify-center">
+                <Image
+                  src="/images/luup-qr-code.png"
+                  alt="Luup app download QR code"
+                  width={160}
+                  height={160}
+                  className="h-auto w-[160px] rounded-xl border border-border bg-white p-2"
+                />
+              </div>
+              <a
+                href="https://luupnow.com/"
+                target="_blank"
+                rel="noreferrer"
+                className="mt-3 inline-block text-sm font-medium text-primary hover:underline"
+              >
+                Visit luupnow.com
+              </a>
+            </div>
           </div>
         </div>
       </footer>

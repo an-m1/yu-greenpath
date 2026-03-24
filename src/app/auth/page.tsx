@@ -151,9 +151,13 @@ export default function AuthPage() {
         <div className="w-full max-w-md">
           <div className="text-center mb-8">
             <Link href="/" className="inline-flex items-center gap-2 mb-4">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground font-bold text-lg">
-                UR
-              </div>
+              <Image
+                src="/images/luup-logo-1.png"
+                alt="Luup"
+                width={120}
+                height={48}
+                className="h-10 w-auto"
+              />
             </Link>
             <h1 className="text-2xl font-bold text-foreground">Welcome to Green Path</h1>
             <p className="text-muted-foreground mt-2">Sign in to start sharing rides</p>
