@@ -228,39 +228,43 @@ export default function AuthPage() {
                   </p>
                 </div>
 
-                <div className="space-y-2">
-                  <Label htmlFor="fullName">Full Name {mode === "signup" ? "*" : "(optional)"}</Label>
-                  <Input
-                    id="fullName"
-                    placeholder="Your full name"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                  />
-                </div>
+                {mode === "signup" ? (
+                  <>
+                    <div className="space-y-2">
+                      <Label htmlFor="fullName">Full Name *</Label>
+                      <Input
+                        id="fullName"
+                        placeholder="Your full name"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                      />
+                    </div>
 
-                <div className="space-y-2">
-                  <Label htmlFor="phone">Phone (optional)</Label>
-                  <Input
-                    id="phone"
-                    placeholder="(555) 555-5555"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                  />
-                </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="phone">Phone (optional)</Label>
+                      <Input
+                        id="phone"
+                        placeholder="(555) 555-5555"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                      />
+                    </div>
 
-                <div className="space-y-2">
-                  <Label>Role {mode === "signup" ? "*" : "(optional)"}</Label>
-                  <Select value={role} onValueChange={(v) => setRole(v as typeof role)}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select rider/driver/both" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="rider">Rider</SelectItem>
-                      <SelectItem value="driver">Driver</SelectItem>
-                      <SelectItem value="both">Both</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
+                    <div className="space-y-2">
+                      <Label>Role *</Label>
+                      <Select value={role} onValueChange={(v) => setRole(v as typeof role)}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select rider/driver/both" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="rider">Rider</SelectItem>
+                          <SelectItem value="driver">Driver</SelectItem>
+                          <SelectItem value="both">Both</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </>
+                ) : null}
 
                 <div className="space-y-2">
                   <Label htmlFor="password">Password</Label>
