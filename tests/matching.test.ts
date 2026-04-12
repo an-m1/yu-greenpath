@@ -7,6 +7,7 @@ import {
   type UserProfile,
 } from "../src/lib/matching";
 import { summarizeMatchForUser, summarizeRankedRequestForDriver } from "../src/lib/match-explanations";
+import { buildPreferenceBreakdown } from "../src/lib/preference-breakdown";
 import { evaluateHardPreferenceCompatibility } from "../src/lib/request-compatibility";
 import { rankTripRequestsForDriver } from "../src/lib/trip-request-ranking";
 
@@ -214,4 +215,33 @@ test("rank summary produces driver-facing request explanation", () => {
 
   assert.match(summary, /best request/i);
   assert.match(summary, /route efficiency|detour efficiency/i);
+});
+
+test("preference breakdown distinguishes exact, partial, and mismatched preferences", () => {
+  const items = buildPreferenceBreakdown(
+    {
+      quietRide: "prefer",
+      conversation: "neutral",
+      noiseLevelPreference: 35,
+      languages: ["English"],
+      requireAccessibility: true,
+    },
+    {
+      quietRide: "prefer",
+      conversation: "prefer",
+      noiseLevelPreference: 52,
+      languages: ["French"],
+      wheelchairAccessible: false,
+    }
+  );
+
+  const quietRide = items.find((item) => item.key === "quietRide");
+  const conversation = items.find((item) => item.key === "conversation");
+  const languages = items.find((item) => item.key === "languages");
+  const wheelchair = items.find((item) => item.key === "wheelchairAccessible");
+
+  assert.equal(quietRide?.status, "match");
+  assert.equal(conversation?.status, "kind_of");
+  assert.equal(languages?.status, "mismatch");
+  assert.equal(wheelchair?.status, "mismatch");
 });

@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
+import { PreferenceBreakdownDialog } from "@/components/preference-breakdown-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -8,6 +9,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { MapView, type DriverLocation, type Location, type Route } from "@/components/map-view"
+import { mergeRidePreferences } from "@/lib/preferences-schema"
 import { cn } from "@/lib/utils"
 import { Clock, LocateFixed, Navigation, Route as RouteIcon, Search, Users, Zap } from "lucide-react"
 
@@ -27,10 +29,49 @@ type LiveUser = {
   pickupLabel: string
   destinationLabel: string
   overlapPercent: number
+  preferences: unknown
 }
 
 const fallbackPickup: Location = { lat: 43.7615, lng: -79.431, label: "Current location" }
 const fallbackDestination: Location = { lat: 43.7735, lng: -79.5019, label: "York University" }
+
+const liveRiderPreferences = mergeRidePreferences({
+  quietRide: "prefer",
+  conversation: "neutral",
+  music: "avoid",
+  noiseLevelPreference: 30,
+  temperaturePreference: 52,
+  conversationLevel: 40,
+  scentFree: true,
+  smokingOk: false,
+  petsOk: false,
+  wheelchairAccessible: false,
+  mobilityAidSpace: false,
+  languages: ["English"],
+  luggageSpace: "small",
+  vehicleSize: "sedan",
+  sameProgram: "prefer",
+  program: "Computer Science",
+})
+
+const liveDriverPreferences = mergeRidePreferences({
+  quietRide: "neutral",
+  conversation: "prefer",
+  music: "neutral",
+  noiseLevelPreference: 55,
+  temperaturePreference: 48,
+  conversationLevel: 65,
+  scentFree: false,
+  smokingOk: false,
+  petsOk: true,
+  wheelchairAccessible: false,
+  mobilityAidSpace: false,
+  languages: ["English", "Hindi"],
+  luggageSpace: "medium",
+  vehicleSize: "suv",
+  sameProgram: "neutral",
+  program: "Business",
+})
 
 const liveRiders: LiveUser[] = [
   {
@@ -44,6 +85,25 @@ const liveRiders: LiveUser[] = [
     pickupLabel: "Pioneer Village Station",
     destinationLabel: "York Lanes",
     overlapPercent: 89,
+    preferences: mergeRidePreferences({
+      quietRide: "prefer",
+      conversation: "neutral",
+      music: "avoid",
+      noiseLevelPreference: 34,
+      temperaturePreference: 50,
+      conversationLevel: 42,
+      scentFree: true,
+      smokingOk: false,
+      petsOk: false,
+      wheelchairAccessible: false,
+      mobilityAidSpace: false,
+      languages: ["English", "French"],
+      luggageSpace: "small",
+      vehicleSize: "sedan",
+      sameProgram: "prefer",
+      program: "Computer Science",
+      gender: "female",
+    }),
   },
   {
     id: "r2",
@@ -56,6 +116,25 @@ const liveRiders: LiveUser[] = [
     pickupLabel: "The Pond Rd",
     destinationLabel: "Seneca @ York",
     overlapPercent: 76,
+    preferences: mergeRidePreferences({
+      quietRide: "avoid",
+      conversation: "prefer",
+      music: "prefer",
+      noiseLevelPreference: 65,
+      temperaturePreference: 42,
+      conversationLevel: 72,
+      scentFree: false,
+      smokingOk: false,
+      petsOk: true,
+      wheelchairAccessible: true,
+      mobilityAidSpace: true,
+      languages: ["English", "Punjabi"],
+      luggageSpace: "medium",
+      vehicleSize: "van",
+      sameProgram: "neutral",
+      program: "Engineering",
+      gender: "male",
+    }),
   },
 ]
 
@@ -71,6 +150,25 @@ const liveDrivers: LiveUser[] = [
     pickupLabel: "Quad Bus Loop",
     destinationLabel: "VMC Station",
     overlapPercent: 92,
+    preferences: mergeRidePreferences({
+      quietRide: "prefer",
+      conversation: "neutral",
+      music: "avoid",
+      noiseLevelPreference: 28,
+      temperaturePreference: 50,
+      conversationLevel: 38,
+      scentFree: true,
+      smokingOk: false,
+      petsOk: false,
+      wheelchairAccessible: false,
+      mobilityAidSpace: false,
+      languages: ["English"],
+      luggageSpace: "medium",
+      vehicleSize: "sedan",
+      sameProgram: "prefer",
+      program: "Computer Science",
+      gender: "female",
+    }),
   },
   {
     id: "d2",
@@ -83,6 +181,25 @@ const liveDrivers: LiveUser[] = [
     pickupLabel: "Bethune Residence",
     destinationLabel: "Finch West Station",
     overlapPercent: 81,
+    preferences: mergeRidePreferences({
+      quietRide: "neutral",
+      conversation: "prefer",
+      music: "prefer",
+      noiseLevelPreference: 58,
+      temperaturePreference: 44,
+      conversationLevel: 68,
+      scentFree: false,
+      smokingOk: false,
+      petsOk: true,
+      wheelchairAccessible: false,
+      mobilityAidSpace: false,
+      languages: ["English", "Arabic"],
+      luggageSpace: "large",
+      vehicleSize: "suv",
+      sameProgram: "neutral",
+      program: "Business",
+      gender: "male",
+    }),
   },
 ]
 
@@ -230,6 +347,7 @@ export default function LiveRidePage() {
   }
 
   const mapRoute = useMemo(() => routePath, [routePath])
+  const currentUserPreferences = mode === "rider" ? liveRiderPreferences : liveDriverPreferences
 
   return (
     <div className="app-page-shell">
@@ -403,9 +521,14 @@ export default function LiveRidePage() {
                       <Badge variant="secondary" className="justify-center rounded-full px-3 py-1 text-center">
                         {user.distanceKm.toFixed(1)} km away
                       </Badge>
-                      <Badge variant="outline" className="justify-center rounded-full px-3 py-1 text-center">
-                        {user.overlapPercent}% match
-                      </Badge>
+                      <PreferenceBreakdownDialog
+                        matchPercent={user.overlapPercent}
+                        viewerPreferences={currentUserPreferences}
+                        counterpartPreferences={user.preferences}
+                        title={`${user.name} Preference Match Breakdown`}
+                        description="This shows where your current live-search preferences align, partially align, or conflict."
+                        triggerClassName="justify-center text-center border-input bg-background text-foreground"
+                      />
                     </div>
                   </div>
 

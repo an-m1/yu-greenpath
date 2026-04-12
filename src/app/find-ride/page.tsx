@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
+import { PreferenceBreakdownDialog } from "@/components/preference-breakdown-dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { RidePreferencesPanel, defaultPreferences } from "@/components/ride-preferences"
 import { RideRequestModal } from "@/components/ride-request-modal"
@@ -46,6 +47,7 @@ type Match = {
     seats_left?: number
     departure_time?: string | null
     notes?: string | null
+    driver_preferences?: unknown
     preference_match_count?: number
     preference_total?: number
     preference_match_percent?: number
@@ -1038,7 +1040,13 @@ export default function FindRidePage() {
                     <Badge variant="outline" className={cn("rounded-full px-3 py-1", getMatchScoreColor(match.score))}>
                       {match.score} match
                     </Badge>
-                    <Badge variant="secondary" className="rounded-full px-3 py-1">{prefPercent}% preference fit</Badge>
+                    <PreferenceBreakdownDialog
+                      matchPercent={prefPercent}
+                      viewerPreferences={riderPreferences}
+                      counterpartPreferences={match.trip.driver_preferences}
+                      title={`${driverName} Preference Match Breakdown`}
+                      description="This shows where your saved ride preferences align, partially align, or conflict with this driver's settings."
+                    />
                   </div>
                 </div>
               </CardHeader>
